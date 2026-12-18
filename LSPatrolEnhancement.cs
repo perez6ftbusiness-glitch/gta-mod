@@ -11,17 +11,13 @@ public class LSPatrolEnhancement : Script
     {
         public int Handle;
         public Ped Entity;
-
         public string State;
         public string Context;
-
         public bool Armed;
         public bool InCombat;
         public bool Shooting;
-
         public int TargetHandle;
         public string TargetClass;
-
         public DateTime LastSeen;
         public DateTime LastReport;
         public DateTime LastStateChange;
@@ -114,21 +110,18 @@ public class LSPatrolEnhancement : Script
 
         DateTime now = DateTime.UtcNow;
 
-        // Rapid gunfire monitoring.
         if (now >= nextFastScan)
         {
             nextFastScan = now.AddMilliseconds(100);
             FastShootingScan();
         }
 
-        // Full intelligence scan.
         if (now >= nextScan)
         {
             nextScan = now.AddSeconds(3);
             ScanOfficers(player);
         }
 
-        // Periodic statistics.
         if (now >= nextMonitorReport)
         {
             nextMonitorReport = now.AddSeconds(15);
@@ -255,33 +248,26 @@ public class LSPatrolEnhancement : Script
 
             targetHandle = result;
 
-            // Is the officer targeting the player?
             if (result == playerHandle)
             {
                 targetIdentified++;
-
                 return "PLAYER";
             }
 
-            // Is the target a pedestrian?
             bool isPed = Function.Call<bool>(
                 Hash.IS_ENTITY_A_PED,
                 result);
 
             if (isPed)
             {
-                Ped targetPed = new Ped(result);
+                PedType targetPedType =
+                    Function.Call<PedType>(
+                        Hash.GET_PED_TYPE,
+                        result);
 
-                if (targetPed == null ||
-                    !targetPed.Exists())
-                {
-                    return "INVALID PEDESTRIAN";
-                }
-
-                if (targetPed.PedType == PedType.Cop)
+                if (targetPedType == PedType.Cop)
                 {
                     targetIdentified++;
-
                     return "POLICE OFFICER";
                 }
 
@@ -290,7 +276,6 @@ public class LSPatrolEnhancement : Script
                 return "CIVILIAN / OTHER PEDESTRIAN";
             }
 
-            // Is the target a vehicle?
             bool isVehicle = Function.Call<bool>(
                 Hash.IS_ENTITY_A_VEHICLE,
                 result);
@@ -298,7 +283,6 @@ public class LSPatrolEnhancement : Script
             if (isVehicle)
             {
                 targetIdentified++;
-
                 return "VEHICLE";
             }
 
@@ -327,7 +311,6 @@ public class LSPatrolEnhancement : Script
     {
         try
         {
-            // Only investigate combat-related situations.
             if (!combat && !shooting)
             {
                 if (record.TargetHandle != 0 ||
@@ -882,7 +865,6 @@ public class LSPatrolEnhancement : Script
                     record.LastReport = DateTime.UtcNow;
                 }
 
-                // PHASE 1I TARGET INTELLIGENCE
                 UpdateTargetIntelligence(
                     record,
                     player,
