@@ -102,6 +102,8 @@ public class LSPatrolEnhancement : Script
     private int behaviourCommands;
     private int behaviourErrors;
 
+    private int incidentsMerged;
+
     private const ulong COMBAT_TARGET_NATIVE =
         0x32C27A11307B01CCUL;
 
@@ -134,6 +136,7 @@ public class LSPatrolEnhancement : Script
             WriteLog("RAPID GUNFIRE MONITOR ONLINE");
             WriteLog("COMBAT TARGET INTELLIGENCE ONLINE");
             WriteLog("SHARED INCIDENT COORDINATION ONLINE");
+            WriteLog("INCIDENT MERGING INTELLIGENCE ONLINE");
             WriteLog("ACTIVE OFFICER BEHAVIOUR ONLINE");
             WriteLog("SUPPORT UNIT ASSIGNMENT ONLINE");
             WriteLog("THREAT-BASED ENGAGEMENT ONLINE");
@@ -202,6 +205,7 @@ public class LSPatrolEnhancement : Script
                 " | TARGETS IDENTIFIED: " + targetIdentified +
                 " | TARGET ERRORS: " + targetErrors +
                 " | INCIDENTS CREATED: " + incidentsCreated +
+                " | INCIDENTS MERGED: " + incidentsMerged +
                 " | INCIDENTS RESOLVED: " + incidentsResolved +
                 " | OFFICERS ASSIGNED: " + officersAssigned +
                 " | REINFORCEMENTS: " + reinforcementsJoined +
@@ -219,6 +223,7 @@ public class LSPatrolEnhancement : Script
             targetErrors = 0;
 
             incidentsCreated = 0;
+            incidentsMerged = 0;
             incidentsResolved = 0;
             officersAssigned = 0;
             reinforcementsJoined = 0;
@@ -505,6 +510,18 @@ public class LSPatrolEnhancement : Script
 
                     incident.TargetClass =
                         record.TargetClass;
+
+                    // NEW:
+                    // Once a previously unknown target becomes
+                    // identifiable, merge all incidents involving
+                    // that exact target.
+
+                    incident = MergeMatchingIncidents(incident);
+
+                    // Ensure this officer now references the
+                    // surviving incident.
+
+                    AssignOfficer(record, incident);
                 }
 
                 ReassessSharedThreat(incident);
@@ -533,6 +550,7 @@ public class LSPatrolEnhancement : Script
 
                         record.IncidentId = 0;
                         record.Assignment = "AVAILABLE";
+                        record.IsPrimary = false;
 
                         ReassessSharedThreat(incident);
                     }
@@ -606,6 +624,197 @@ public class LSPatrolEnhancement : Script
         return null;
     }
 
+    // ==========================================
+    // NEW: DUPLICATE INCIDENT MERGING
+    // ==========================================
+
+    private SharedIncident MergeMatchingIncidents(
+        SharedIncident source)
+    {
+        if (source == null || source.TargetHandle == 0)
+            return source;
+
+        List<SharedIncident> matches =
+            new List<SharedIncident>();
+
+        foreach (SharedIncident incident in incidents.Values)
+        {
+            if (incident.Id == source.Id)
+                continue;
+
+            if (incident.TargetHandle != 0 &&
+                incident.TargetHandle == source.TargetHandle)
+            {
+                matches.Add(incident);
+            }
+        }
+
+        if (matches.Count == 0)
+            return source;
+
+        matches.Add(source);
+
+        // Preserve the oldest incident as the canonical incident.
+        matches.Sort(delegate(
+            SharedIncident a,
+            SharedIncident b)
+        {
+            int comparison =
+                a.StartTime.CompareTo(b.StartTime);
+
+            if (comparison != 0)
+                return comparison;
+
+            return a.Id.CompareTo(b.Id);
+        });
+
+        SharedIncident canonical = matches[0];
+
+        for (int i = 1; i < matches.Count; i++)
+        {
+            SharedIncident duplicate = matches[i];
+
+            if (!incidents.ContainsKey(duplicate.Id))
+                continue;
+
+            MergeIncidentInto(canonical, duplicate);
+        }
+
+        return canonical;
+    }
+
+    private void MergeIncidentInto(
+        SharedIncident canonical,
+        SharedIncident duplicate)
+    {
+        if (canonical == null || duplicate == null)
+            return;
+
+        if (canonical.Id == duplicate.Id)
+            return;
+
+        int previousOfficerCount =
+            canonical.Officers.Count;
+
+        // Preserve the strongest threat level.
+
+        if (ThreatRank(duplicate.ThreatLevel) >
+            ThreatRank(canonical.ThreatLevel))
+        {
+            canonical.ThreatLevel =
+                duplicate.ThreatLevel;
+        }
+
+        // Preserve the earliest start time.
+
+        if (duplicate.StartTime < canonical.StartTime)
+            canonical.StartTime = duplicate.StartTime;
+
+        // Preserve the most recent threat activity.
+
+        if (duplicate.LastThreatSeen >
+            canonical.LastThreatSeen)
+        {
+            canonical.LastThreatSeen =
+                duplicate.LastThreatSeen;
+        }
+
+        // Preserve the most complete target information.
+
+        if (canonical.TargetHandle == 0 &&
+            duplicate.TargetHandle != 0)
+        {
+            canonical.TargetHandle =
+                duplicate.TargetHandle;
+
+            canonical.TargetClass =
+                duplicate.TargetClass;
+        }
+
+        // Combine shooting-event totals exactly once.
+
+        canonical.ShootingEvents +=
+            duplicate.ShootingEvents;
+
+        // Transfer all officers.
+
+        foreach (int handle in duplicate.Officers)
+        {
+            canonical.Officers.Add(handle);
+
+            OfficerRecord record;
+
+            if (officers.TryGetValue(handle, out record))
+            {
+                record.IncidentId = canonical.Id;
+
+                record.IsPrimary =
+                    handle == canonical.PrimaryOfficer;
+
+                record.Assignment = record.IsPrimary
+                    ? "PRIMARY UNIT"
+                    : "SUPPORT UNIT";
+            }
+        }
+
+        // Ensure the surviving primary officer belongs
+        // to the canonical incident.
+
+        if (canonical.PrimaryOfficer == 0 ||
+            !canonical.Officers.Contains(
+                canonical.PrimaryOfficer))
+        {
+            if (duplicate.PrimaryOfficer != 0 &&
+                canonical.Officers.Contains(
+                    duplicate.PrimaryOfficer))
+            {
+                canonical.PrimaryOfficer =
+                    duplicate.PrimaryOfficer;
+            }
+        }
+
+        // Correct assignments after primary selection.
+
+        foreach (int handle in canonical.Officers)
+        {
+            OfficerRecord record;
+
+            if (!officers.TryGetValue(handle, out record))
+                continue;
+
+            record.IncidentId = canonical.Id;
+
+            record.IsPrimary =
+                handle == canonical.PrimaryOfficer;
+
+            record.Assignment = record.IsPrimary
+                ? "PRIMARY UNIT"
+                : "SUPPORT UNIT";
+        }
+
+        // Remove the duplicate incident.
+
+        incidents.Remove(duplicate.Id);
+
+        incidentsMerged++;
+
+        WriteLog(
+            "DUPLICATE INCIDENT MERGED" +
+            " | SURVIVING INCIDENT: " + canonical.Id +
+            " | REMOVED INCIDENT: " + duplicate.Id +
+            " | TARGET: " + canonical.TargetHandle +
+            " | TARGET CLASS: " + canonical.TargetClass +
+            " | OFFICERS BEFORE: " + previousOfficerCount +
+            " | OFFICERS AFTER: " +
+            canonical.Officers.Count +
+            " | COMBINED SHOOTING EVENTS: " +
+            canonical.ShootingEvents);
+
+        WriteLog(
+            "INCIDENT ASSIGNMENTS RECONCILED" +
+            " | CANONICAL INCIDENT: " + canonical.Id);
+    }
+
     private SharedIncident CreateSharedIncident(
         OfficerRecord record)
     {
@@ -642,7 +851,18 @@ public class LSPatrolEnhancement : Script
         SharedIncident incident)
     {
         if (record.IncidentId == incident.Id)
+        {
+            incident.Officers.Add(record.Handle);
+
+            record.IsPrimary =
+                record.Handle == incident.PrimaryOfficer;
+
+            record.Assignment = record.IsPrimary
+                ? "PRIMARY UNIT"
+                : "SUPPORT UNIT";
+
             return;
+        }
 
         if (record.IncidentId != 0)
         {
@@ -832,11 +1052,6 @@ public class LSPatrolEnhancement : Script
                     COMMAND_COOLDOWN)
                     continue;
 
-                // The primary officer retains GTA's
-                // existing combat decision-making.
-                // Supporting units receive coordinated
-                // engagement instructions.
-
                 if (record.Handle == incident.PrimaryOfficer)
                     continue;
 
@@ -866,9 +1081,6 @@ public class LSPatrolEnhancement : Script
         if (record.TargetHandle != player.Handle ||
             record.TargetClass != "PLAYER")
             return;
-
-        // Do not issue an engagement task to an officer
-        // who has stopped fighting or lost the target.
 
         if (!record.InCombat && !record.Shooting)
             return;
