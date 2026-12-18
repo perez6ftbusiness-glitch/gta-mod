@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Collections;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -7,70 +7,41 @@ using LemonUI;
 using LemonUI.Menus;
 
 public class LSPatrolAI : Script {
-    int nextScan = 0;
-    ObjectPool pool = new ObjectPool();
-    NativeMenu menu = new NativeMenu("STOP THE PED", "MOBILE PATROL");
-    Ped target = null; bool follow = false; Random rng = new Random();
-    Dictionary<int, string> recs = new Dictionary<int, string>();
+    int nextScan = 0, nextCall = 90000; bool gHeld = false, follow = false, onCall = false;
+    ObjectPool pool = new ObjectPool(); NativeMenu menu = new NativeMenu("LSPATROL AI", "PATROL & DISPATCH");
+    Ped target = null, callPed = null, partner = null; Vehicle stoppedCar = null, callCar = null; Blip stopBlip = null, callBlip = null;
+    Random rng = new Random(); Hashtable recs = new Hashtable();
     string[] fn = { "Jason", "Alice", "Marcus", "Elena", "Sofia", "Devon", "Carlos", "Maya" };
     string[] ln = { "Bourne", "West", "Garcia", "Miller", "Brooks", "Lopez", "Reed", "Hayes" };
 
     public LSPatrolAI() {
-        var iID = new NativeItem("Ask for ID & Dispatch Check");
-        var iEx = new NativeItem("Order Out of Vehicle");
-        var iLn = new NativeItem("Lean on Patrol Vehicle");
-        var iSt = new NativeItem("Sit on Ground");
-        var iFl = new NativeItem("Follow Me / Stay Here");
-        var iSr = new NativeItem("Pat Down / Search Ped");
-        var iDs = new NativeItem("Dismiss (Free to Go)");
-
+        var iCall = new NativeItem("Request Realistic Callout"); var iPart = new NativeItem("Spawn / Dismiss LSPD Partner");
+        var iPull = new NativeItem("Pull Over / Release Car Ahead"); var iID = new NativeItem("Ask for ID & Dispatch Check");
+        var iQ = new NativeItem("Question & Breathalyzer/Swab"); var iCite = new NativeItem("Issue Citation ($250)");
+        var iEx = new NativeItem("Order Out of Vehicle"); var iLn = new NativeItem("Lean on Patrol Vehicle");
+        var iSt = new NativeItem("Sit on Ground"); var iFl = new NativeItem("Follow Me / Stay Here");
+        var iSr = new NativeItem("Pat Down / Search Ped"); var iArr = new NativeItem("Arrest & Call Transport");
+        var iBk = new NativeItem("Request Non-Lethal Backup"); var iDs = new NativeItem("Dismiss / Code 4 Scene");
+        iCall.Activated += (s, e) => { StartCallout(); menu.Visible = false; };
+        iPart.Activated += (s, e) => { Ped me = Game.Player.Character; if (partner != null && partner.Exists()) { partner.Delete(); partner = null; GTA.UI.Notification.PostTicker("~y~Partner dismissed.", true); return; } partner = World.CreatePed(PedHash.Cop01SMY, me.GetOffsetPosition(new Vector3(1.5f, 0f, 0f))); if (partner != null) { partner.Task.FollowToOffsetFromEntity(me, new Vector3(-1.2f, -1.2f, 0f), 2f, -1, 1.5f, true); Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, partner.Handle, true); Function.Call(Hash.GIVE_WEAPON_TO_PED, partner.Handle, 0x3656C8C1, 100, false, true); GTA.UI.Notification.PostTicker("~b~[PARTNER]~s~ LSPD Stun-Gun Partner on duty.", true); } };
+        iPull.Activated += (s, e) => { Ped me = Game.Player.Character; if (stoppedCar != null && stoppedCar.Exists()) { if (stopBlip != null) { stopBlip.Delete(); stopBlip = null; } if (stoppedCar.Driver != null && stoppedCar.Driver.Exists()) { stoppedCar.Driver.BlockPermanentEvents = false; Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, stoppedCar.Driver.Handle, stoppedCar.Handle, 18f, 786603); } stoppedCar = null; GTA.UI.Notification.PostTicker("~g~Traffic stop cleared.", true); return; } Vehicle v = World.GetClosestVehicle(me.GetOffsetPosition(new Vector3(0f, 12f, 0f)), 14f); if (v != null && v != me.CurrentVehicle && v.Driver != null && v.Driver.Exists()) { stoppedCar = v; target = v.Driver; target.BlockPermanentEvents = true; Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, target.Handle, v.Handle, 27, 60000); stopBlip = v.AddBlip(); stopBlip.Color = BlipColor.Yellow; if (me.IsInVehicle()) me.CurrentVehicle.IsSirenActive = true; GTA.UI.Notification.PostTicker("~b~[DISPATCH]~s~ Traffic stop initiated.", true); menu.Visible = false; } else GTA.UI.Notification.PostTicker("~y~Pull behind a vehicle first.", true); };
         iID.Activated += (s, e) => { if (Ok()) { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true); GTA.UI.Notification.PostTicker("~b~[DISPATCH MDC]~s~\n" + Rec(target), true); } };
-        iEx.Activated += (s, e) => { if (Ok()) { if (target.IsInVehicle()) target.Task.LeaveVehicle(); else target.Task.TurnTo(Game.Player.Character); GTA.UI.Notification.PostTicker("~b~Officer:~s~ Step out and stand right here.", true); } };
+        iQ.Activated += (s, e) => { if (Ok()) GTA.UI.Notification.PostTicker(Math.Sign(25 - rng.Next(100)) == 1 ? "~r~[TEST]~s~ BAC: 0.14% (OVER LIMIT) | Swab: Positive" : "~g~[TEST]~s~ BAC: 0.00% (Clear) | Driver cooperative", true); };
+        iCite.Activated += (s, e) => { if (Ok()) { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", true); GTA.UI.Notification.PostTicker("~b~[CITATION]~s~ Issued $250 citation.", true); } };
+        iEx.Activated += (s, e) => { if (Ok()) { if (target.IsInVehicle()) target.Task.LeaveVehicle(); else target.Task.TurnTo(Game.Player.Character); } };
         iLn.Activated += (s, e) => { if (!Ok()) return; Vehicle c = World.GetClosestVehicle(Game.Player.Character.Position, 18f); if (c != null) { Vector3 p = c.GetOffsetPosition(new Vector3(1.15f, 0.5f, 0f)); Function.Call(Hash.TASK_START_SCENARIO_AT_POSITION, target.Handle, "WORLD_HUMAN_LEANING", p.X, p.Y, p.Z, c.Heading + 90f, 0, true, true); } else Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, target.Handle, "WORLD_HUMAN_LEANING", 0, true); };
         iSt.Activated += (s, e) => { if (Ok()) Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, target.Handle, "WORLD_HUMAN_PICNIC", 0, true); };
         iFl.Activated += (s, e) => { if (!Ok()) return; follow = !follow; if (follow) target.Task.FollowToOffsetFromEntity(Game.Player.Character, new Vector3(0f, -1.4f, 0f), 1.5f, -1, 1f, true); else { target.Task.ClearAll(); target.Task.StandStill(-1); } };
-        iSr.Activated += (s, e) => { if (!Ok()) return; Game.Player.Character.Task.PlayAnimation("amb@prop_human_bum_bin@base", "base", 8f, 1800, AnimationFlags.UpperBodyOnly); GTA.UI.Notification.PostTicker(rng.Next(100) < 35 ? "~r~Found: Unlicensed 9mm & Fake ID" : "~g~Found: Wallet, Phone, Valid ID", true); };
-        iDs.Activated += (s, e) => { if (!Ok()) return; follow = false; target.Task.ClearAll(); target.BlockPermanentEvents = false; if (target.LastVehicle != null && target.LastVehicle.Exists()) Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, target.Handle, target.LastVehicle.Handle, 18f, 786603); else Function.Call(Hash.TASK_WANDER_STANDARD, target.Handle, 10f, 10); menu.Visible = false; };
-
-        menu.Add(iID); menu.Add(iEx); menu.Add(iLn); menu.Add(iSt); menu.Add(iFl); menu.Add(iSr); menu.Add(iDs);
-        pool.Add(menu);
-        Tick += OnTick;
+        iSr.Activated += (s, e) => { if (!Ok()) return; Game.Player.Character.Task.PlayAnimation("amb@prop_human_bum_bin@base", "base", 8f, 1800, AnimationFlags.UpperBodyOnly); GTA.UI.Notification.PostTicker(Math.Sign(35 - rng.Next(100)) == 1 ? "~r~[SEARCH]~s~ Unlicensed 9mm & Fake ID" : "~g~[SEARCH]~s~ Wallet, Phone, Valid ID", true); };
+        iArr.Activated += (s, e) => { if (!Ok()) return; follow = false; target.Task.ClearAll(); Function.Call(Hash.TASK_HANDS_UP, target.Handle, -1, Game.Player.Character.Handle, -1, false); Vehicle pv = World.CreateVehicle(VehicleHash.Police2, World.GetNextPositionOnStreet(Game.Player.Character.Position.Around(35f))); if (pv != null) { Ped cop = pv.CreatePedOnSeat(VehicleSeat.Driver, PedHash.Cop01SMY); if (cop != null) cop.Task.DriveTo(pv, Game.Player.Character.Position, 8f, 20f); pv.IsSirenActive = true; } EndCall(); GTA.UI.Notification.PostTicker("~b~[DISPATCH]~s~ Transport en route. Code 4.", true); menu.Visible = false; };
+        iBk.Activated += (s, e) => { Vehicle pv = World.CreateVehicle(VehicleHash.Police3, World.GetNextPositionOnStreet(Game.Player.Character.Position.Around(40f))); if (pv != null) { Ped cop = pv.CreatePedOnSeat(VehicleSeat.Driver, PedHash.Cop01SMY); if (cop != null) cop.Task.DriveTo(pv, Game.Player.Character.Position, 10f, 25f); pv.IsSirenActive = true; } GTA.UI.Notification.PostTicker("~b~[DISPATCH]~s~ Non-lethal backup responding.", true); };
+        iDs.Activated += (s, e) => { if (Ok()) { follow = false; target.Task.ClearAll(); target.BlockPermanentEvents = false; if (stopBlip != null) { stopBlip.Delete(); stopBlip = null; } Vehicle v = stoppedCar != null ? stoppedCar : target.LastVehicle; stoppedCar = null; if (v != null && v.Exists()) Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, target.Handle, v.Handle, 18f, 786603); else Function.Call(Hash.TASK_WANDER_STANDARD, target.Handle, 10f, 10); } EndCall(); GTA.UI.Notification.PostTicker("~g~[DISPATCH]~s~ Scene cleared. Code 4.", true); menu.Visible = false; };
+        menu.Add(iCall); menu.Add(iPart); menu.Add(iPull); menu.Add(iID); menu.Add(iQ); menu.Add(iCite); menu.Add(iEx); menu.Add(iLn); menu.Add(iSt); menu.Add(iFl); menu.Add(iSr); menu.Add(iArr); menu.Add(iBk); menu.Add(iDs);
+        pool.Add(menu); Tick += OnTick;
     }
-
-    void OnTick(object s, EventArgs e) {
-        pool.Process();
-        if (Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 47)) {
-            if (!menu.Visible) {
-                Ped b = null; float bd = 10f;
-                foreach (Ped p in World.GetNearbyPeds(Game.Player.Character, 10f))
-                    if (p != null && p.Exists() && p.IsAlive && !p.IsPlayer && p.Position.DistanceTo(Game.Player.Character.Position) < bd) { bd = p.Position.DistanceTo(Game.Player.Character.Position); b = p; }
-                if (b != null) { target = b; target.BlockPermanentEvents = true; menu.Visible = true; }
-                else GTA.UI.Notification.PostTicker("~y~Walk closer to a driver or ped.", true);
-            } else menu.Visible = false;
-        }
-        if (Game.GameTime < nextScan) return;
-        nextScan = Game.GameTime + 500;
-        Ped me = Game.Player.Character; if (me == null || !me.Exists()) return;
-        Ped[] peds = World.GetNearbyPeds(me, 50f); bool gun = false;
-        foreach (Ped p in peds) {
-            if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
-            int t = Function.Call<int>(Hash.GET_PED_TYPE, p.Handle); uint w = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, p.Handle);
-            if (t != 6 && w != 0xA2719263 && w != 0x3656C8C1 && p.IsInCombat) gun = true;
-            if (t != 6 && Function.Call<bool>(Hash.IS_PED_BEING_STUNNED, p.Handle, 0)) { p.BlockPermanentEvents = true; Function.Call(Hash.TASK_HANDS_UP, p.Handle, -1, me.Handle, -1, false); }
-        }
-        foreach (Ped p in peds) {
-            if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
-            int t = Function.Call<int>(Hash.GET_PED_TYPE, p.Handle);
-            if (t == 6) {
-                Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 46, false);
-                if (!gun) { uint w = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, p.Handle); if (w != 0x3656C8C1 && w != 0xA2719263) { Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, p.Handle, true); Function.Call(Hash.GIVE_WEAPON_TO_PED, p.Handle, 0x3656C8C1, 100, false, true); } }
-            } else if (!gun) Function.Call(Hash.SET_PED_FLEE_ATTRIBUTES, p.Handle, 0, false);
-        }
-        if (me.IsInVehicle() && me.CurrentVehicle.IsSirenActive)
-            foreach (Vehicle v in World.GetNearbyVehicles(me, 30f))
-                if (v != null && v.Exists() && v != me.CurrentVehicle && !v.IsSirenActive && v.Driver != null && v.Driver.Exists()) Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, v.Driver.Handle, v.Handle, 27, 1200);
-    }
-
+    void StartCallout() { EndCall(); Vector3 sp = World.GetNextPositionOnStreet(Game.Player.Character.Position.Around(180f)); int type = rng.Next(3); if (type == 0) { callPed = World.CreatePed(PedHash.Business01AMY, sp); if (callPed != null) { callPed.BlockPermanentEvents = true; callBlip = callPed.AddBlip(); callBlip.Color = BlipColor.Yellow; callBlip.ShowRoute = true; onCall = true; target = callPed; GTA.UI.Notification.PostTicker("~b~[10-50 DISTURBANCE]~s~ Agitated individual reported. Respond Code 2.", true); } } else if (type == 1) { callCar = World.CreateVehicle(VehicleHash.Primo, sp); if (callCar != null) { callPed = callCar.CreatePedOnSeat(VehicleSeat.Driver, PedHash.Hipster01AMY); if (callPed != null) callPed.BlockPermanentEvents = true; callBlip = callCar.AddBlip(); callBlip.Color = BlipColor.Yellow; callBlip.ShowRoute = true; onCall = true; target = callPed; stoppedCar = callCar; GTA.UI.Notification.PostTicker("~b~[10-11 SUSPICIOUS VEHICLE]~s~ Idling sedan reported. Check ID & sobriety.", true); } } else { callCar = World.CreateVehicle(VehicleHash.Comet2, sp); if (callCar != null) { callPed = callCar.CreatePedOnSeat(VehicleSeat.Driver, PedHash.Vinewood02AMY); if (callPed != null) { callPed.BlockPermanentEvents = true; Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, callPed.Handle, callCar.Handle, 38f, 786468); } callBlip = callCar.AddBlip(); callBlip.Color = BlipColor.Red; callBlip.ShowRoute = true; onCall = true; target = callPed; GTA.UI.Notification.PostTicker("~r~[10-80 RECKLESS DRIVER]~s~ Sports car clocked at 110+ mph. Respond Code 3.", true); } } nextCall = Game.GameTime + 240000; }
+    void EndCall() { onCall = false; if (callBlip != null) { callBlip.Delete(); callBlip = null; } }
+    void OnTick(object s, EventArgs e) { pool.Process(); bool gNow = (bool)Function.Call(typeof(bool), Hash.IS_CONTROL_PRESSED, 0, 47); if (gNow && !gHeld) { if (!menu.Visible) { Ped me = Game.Player.Character; if (!me.IsInVehicle()) { Ped b = null; float bd = 10f; foreach (Ped p in World.GetNearbyPeds(me, 10f)) if (p != null && p.Exists() && p.IsAlive && !p.IsPlayer && p != partner && Math.Sign(bd - p.Position.DistanceTo(me.Position)) == 1) { bd = p.Position.DistanceTo(me.Position); b = p; } if (b != null) { target = b; target.BlockPermanentEvents = true; } } menu.Visible = true; } else menu.Visible = false; } gHeld = gNow; if (!onCall && Math.Sign(Game.GameTime - nextCall) == 1) StartCallout(); if (Math.Sign(nextScan - Game.GameTime) == 1) return; nextScan = Game.GameTime + 500; Ped pl = Game.Player.Character; if (pl == null || !pl.Exists()) return; if (partner != null && partner.Exists() && pl.IsInVehicle() && !partner.IsInVehicle(pl.CurrentVehicle)) partner.Task.EnterVehicle(pl.CurrentVehicle, VehicleSeat.Passenger, 5000, 2f); Ped[] peds = World.GetNearbyPeds(pl, 55f); bool gun = false; foreach (Ped p in peds) { if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue; int t = (int)Function.Call(typeof(int), Hash.GET_PED_TYPE, p.Handle); uint w = (uint)Function.Call(typeof(uint), Hash.GET_SELECTED_PED_WEAPON, p.Handle); if (t != 6 && w != 0xA2719263 && w != 0x3656C8C1 && p.IsInCombat) gun = true; if (t != 6 && ((bool)Function.Call(typeof(bool), Hash.IS_PED_BEING_STUNNED, p.Handle, 0) || (!gun && pl.IsAiming && (bool)Function.Call(typeof(bool), Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, p.Handle)))) { p.BlockPermanentEvents = true; Function.Call(Hash.TASK_HANDS_UP, p.Handle, -1, pl.Handle, -1, false); } } foreach (Ped p in peds) { if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue; int t = (int)Function.Call(typeof(int), Hash.GET_PED_TYPE, p.Handle); if (t == 6) { Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 46, false); if (!gun) { uint w = (uint)Function.Call(typeof(uint), Hash.GET_SELECTED_PED_WEAPON, p.Handle); if (w != 0x3656C8C1 && w != 0xA2719263) { Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, p.Handle, true); Function.Call(Hash.GIVE_WEAPON_TO_PED, p.Handle, 0x3656C8C1, 100, false, true); } } } else if (!gun) Function.Call(Hash.SET_PED_FLEE_ATTRIBUTES, p.Handle, 0, false); } if (pl.IsInVehicle() && pl.CurrentVehicle.IsSirenActive) foreach (Vehicle v in World.GetNearbyVehicles(pl, 32f)) if (v != null && v.Exists() && v != pl.CurrentVehicle && v != stoppedCar && !v.IsSirenActive && v.Driver != null && v.Driver.Exists()) Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, v.Driver.Handle, v.Handle, 27, 1200); }
     bool Ok() { return target != null && target.Exists() && !target.IsDead; }
-    string Rec(Ped p) { if (recs.ContainsKey(p.Handle)) return recs[p.Handle]; int r = rng.Next(100); string st = r < 20 ? "~r~ACTIVE WARRANT~s~" : (r < 40 ? "~y~Suspended License~s~" : "~g~Valid / Clear~s~"); string s = "Name: " + fn[rng.Next(fn.Length)] + " " + ln[rng.Next(ln.Length)] + " | DOB: " + rng.Next(1, 13).ToString("00") + "/" + rng.Next(1, 29).ToString("00") + "/" + rng.Next(1975, 2005) + "\nStatus: " + st; recs[p.Handle] = s; return s; }
+    string Rec(Ped p) { if (recs.ContainsKey(p.Handle)) return (string)recs[p.Handle]; int r = rng.Next(100); string st = Math.Sign(20 - r) == 1 ? "~r~ACTIVE WARRANT~s~" : (Math.Sign(40 - r) == 1 ? "~y~Suspended License~s~" : "~g~Valid / Clear~s~"); string s = "Name: " + fn[rng.Next(fn.Length)] + " " + ln[rng.Next(ln.Length)] + " | DOB: " + rng.Next(1, 13).ToString("00") + "/" + rng.Next(1, 29).ToString("00") + "/" + rng.Next(1975, 2005) + "\nStatus: " + st; recs[p.Handle] = s; return s; }
 }
