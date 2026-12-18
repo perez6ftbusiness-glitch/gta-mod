@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using GTA;
 using GTA.Native;
 using GTA.Math;
-
 public class LSPatrolEnhancement : Script
 {
     private class OfficerRecord
@@ -20,7 +19,6 @@ public class LSPatrolEnhancement : Script
         public DateTime LastReport;
         public DateTime LastStateChange;
     }
-
     private class PairRecord
     {
         public float SmoothedDistance;
@@ -30,128 +28,141 @@ public class LSPatrolEnhancement : Script
         public DateTime LastSeen;
         public DateTime LastReport;
     }
-
     private Dictionary<int, OfficerRecord> officers =
         new Dictionary<int, OfficerRecord>();
-
     private Dictionary<string, PairRecord> pairs =
         new Dictionary<string, PairRecord>();
-
     private string logPath;
     private bool initialized;
-
     private DateTime nextScan = DateTime.MinValue;
     private DateTime nextFastScan = DateTime.MinValue;
-
+    private DateTime nextMonitorReport = DateTime.MinValue;
+    private int rapidChecks;
+    private int rapidShootingEvents;
+    private int rapidErrors;
     public LSPatrolEnhancement()
     {
         try
         {
             string baseDir = Path.GetDirectoryName(
                 typeof(LSPatrolEnhancement).Assembly.Location);
-
             string folder = Path.Combine(
                 baseDir, "LSPatrolEnhancement");
-
             Directory.CreateDirectory(folder);
-
             logPath = Path.Combine(
                 folder, "intelligence.log");
-
             WriteLog(
-                "PHASE 1H RAPID THREAT MONITORING INITIALIZED");
+                "PHASE 1H.1 RAPID GUNFIRE DETECTION INITIALIZED");
+            WriteLog(
+                "RAPID MONITOR INTERVAL: 100MS TARGET");
         }
         catch { }
-
         Tick += OnTick;
     }
-
     private void OnTick(object sender, EventArgs e)
     {
         if (Game.IsLoading)
             return;
-
         Ped player = Game.Player.Character;
-
         if (player == null || !player.Exists())
             return;
-
         if (!initialized)
         {
             initialized = true;
-
             GTA.UI.Notification.PostTicker(
-                "~b~[LSPatrol Enhancement]~s~ Phase 1H online.",
+                "~b~[LSPatrol Enhancement]~s~ Phase 1H.1 online.",
                 true);
         }
-
         DateTime now = DateTime.UtcNow;
-
-        // Fast shooting monitor: approximately every 500ms.
+        // Rapid shooting monitor.
         if (now >= nextFastScan)
         {
-            nextFastScan = now.AddMilliseconds(500);
+            nextFastScan = now.AddMilliseconds(100);
             FastShootingScan();
         }
-
-        // Full environmental scan: every 3 seconds.
+        // Full environmental scan.
         if (now >= nextScan)
         {
             nextScan = now.AddSeconds(3);
             ScanOfficers(player);
         }
+        // Periodic rapid monitor statistics.
+        if (now >= nextMonitorReport)
+        {
+            nextMonitorReport = now.AddSeconds(15);
+            WriteLog(
+                "RAPID MONITOR STATISTICS" +
+                " | CHECKS: " + rapidChecks +
+                " | SHOOTING EVENTS: " + rapidShootingEvents +
+                " | ERRORS: " + rapidErrors +
+                " | TRACKED OFFICERS: " + officers.Count);
+            rapidChecks = 0;
+            rapidShootingEvents = 0;
+            rapidErrors = 0;
+        }
     }
-
     // ==========================================
-    // PHASE 1H: RAPID SHOOTING MONITOR
+    // PHASE 1H.1: RAPID SHOOTING MONITOR
     // ==========================================
-
     private void FastShootingScan()
     {
         try
         {
-            foreach (OfficerRecord record in officers.Values)
+            List<OfficerRecord> snapshot =
+                new List<OfficerRecord>(officers.Values);
+            foreach (OfficerRecord record in snapshot)
             {
-                if (record.Entity == null ||
-                    !record.Entity.Exists())
-                    continue;
-
-                bool shooting = Function.Call<bool>(
-                    Hash.IS_PED_SHOOTING,
-                    record.Handle);
-
-                if (shooting != record.Shooting)
+                try
                 {
-                    record.Shooting = shooting;
-
-                    if (shooting)
+                    if (record.Entity == null ||
+                        !record.Entity.Exists())
+                        continue;
+                    if (record.Entity.Handle != record.Handle)
+                        continue;
+                    rapidChecks++;
+                    bool shooting = Function.Call<bool>(
+                        Hash.IS_PED_SHOOTING,
+                        record.Handle);
+                    if (shooting != record.Shooting)
                     {
-                        WriteLog(
-                            "RAPID THREAT ALERT | OFFICER: " +
-                            record.Handle +
-                            " | EVENT: SHOOTING STARTED");
+                        record.Shooting = shooting;
+                        if (shooting)
+                        {
+                            rapidShootingEvents++;
+                            WriteLog(
+                                "RAPID THREAT ALERT" +
+                                " | OFFICER: " + record.Handle +
+                                " | EVENT: SHOOTING STARTED");
+                        }
+                        else
+                        {
+                            WriteLog(
+                                "SHOOTING EVENT ENDED" +
+                                " | OFFICER: " + record.Handle);
+                        }
                     }
-                    else
-                    {
-                        WriteLog(
-                            "SHOOTING EVENT ENDED | OFFICER: " +
-                            record.Handle);
-                    }
+                }
+                catch (Exception ex)
+                {
+                    rapidErrors++;
+                    WriteLog(
+                        "INDIVIDUAL SHOOTING CHECK ERROR" +
+                        " | OFFICER: " + record.Handle +
+                        " | ERROR: " + ex.Message);
                 }
             }
         }
         catch (Exception ex)
         {
+            rapidErrors++;
             WriteLog(
                 "FAST SHOOTING MONITOR ERROR: " +
                 ex.Message);
         }
     }
-
     // ==========================================
     // MOVEMENT SIMILARITY
     // ==========================================
-
     private float GetMovementSimilarity(
         int first,
         int second)
@@ -161,31 +172,25 @@ public class LSPatrolEnhancement : Script
             Vector3 a = Function.Call<Vector3>(
                 Hash.GET_ENTITY_VELOCITY,
                 first);
-
             Vector3 b = Function.Call<Vector3>(
                 Hash.GET_ENTITY_VELOCITY,
                 second);
-
             float lengthA = (float)Math.Sqrt(
                 a.X * a.X +
                 a.Y * a.Y +
                 a.Z * a.Z);
-
             float lengthB = (float)Math.Sqrt(
                 b.X * b.X +
                 b.Y * b.Y +
                 b.Z * b.Z);
-
             if (lengthA < 0.8f ||
                 lengthB < 0.8f)
                 return 0f;
-
             float dot =
                 (a.X * b.X +
                  a.Y * b.Y +
                  a.Z * b.Z) /
                 (lengthA * lengthB);
-
             return Math.Max(
                 -1f,
                 Math.Min(1f, dot));
@@ -195,11 +200,9 @@ public class LSPatrolEnhancement : Script
             return 0f;
         }
     }
-
     // ==========================================
     // OFFICER PAIR INTELLIGENCE
     // ==========================================
-
     private void UpdatePair(
         string key,
         Ped first,
@@ -207,33 +210,26 @@ public class LSPatrolEnhancement : Script
         float distance)
     {
         PairRecord pair;
-
         if (!pairs.TryGetValue(key, out pair))
         {
             if (distance > 10f)
                 return;
-
             pair = new PairRecord();
-
             pair.SmoothedDistance = distance;
             pair.Status = "GROUPED";
             pair.CandidateStatus = "GROUPED";
             pair.CandidateCount = 0;
             pair.LastSeen = DateTime.UtcNow;
             pair.LastReport = DateTime.MinValue;
-
             pairs[key] = pair;
-
             WriteLog(
                 "OFFICER GROUP DETECTED | PAIR: " +
                 key +
                 " | DISTANCE: " +
                 distance.ToString("0.0") +
                 "m | STATUS: GROUPED");
-
             return;
         }
-
         if (distance > 14f)
         {
             if (pair.Status != "SEPARATED")
@@ -241,7 +237,6 @@ public class LSPatrolEnhancement : Script
                 pair.Status = "SEPARATED";
                 pair.CandidateStatus = "SEPARATED";
                 pair.CandidateCount = 0;
-
                 WriteLog(
                     "GROUP STATUS CHANGE | PAIR: " +
                     key +
@@ -250,38 +245,28 @@ public class LSPatrolEnhancement : Script
                     distance.ToString("0.0") +
                     "m");
             }
-
             return;
         }
-
         pair.LastSeen = DateTime.UtcNow;
-
         float previousDistance =
             pair.SmoothedDistance;
-
         pair.SmoothedDistance =
             previousDistance * 0.65f +
             distance * 0.35f;
-
         float change =
             pair.SmoothedDistance -
             previousDistance;
-
         float similarity =
             GetMovementSimilarity(
                 first.Handle,
                 second.Handle);
-
         float speedA = Function.Call<float>(
             Hash.GET_ENTITY_SPEED,
             first.Handle);
-
         float speedB = Function.Call<float>(
             Hash.GET_ENTITY_SPEED,
             second.Handle);
-
         string proposedStatus;
-
         if (speedA > 0.8f &&
             speedB > 0.8f &&
             similarity >= 0.65f)
@@ -310,7 +295,6 @@ public class LSPatrolEnhancement : Script
         {
             proposedStatus = "SEPARATING";
         }
-
         if (proposedStatus == pair.Status)
         {
             pair.CandidateStatus = proposedStatus;
@@ -327,12 +311,10 @@ public class LSPatrolEnhancement : Script
             {
                 pair.CandidateCount++;
             }
-
             if (pair.CandidateCount >= 2)
             {
                 pair.Status = proposedStatus;
                 pair.CandidateCount = 0;
-
                 WriteLog(
                     "GROUP STATUS CHANGE | PAIR: " +
                     key +
@@ -344,7 +326,6 @@ public class LSPatrolEnhancement : Script
                     similarity.ToString("0.00"));
             }
         }
-
         if ((DateTime.UtcNow -
              pair.LastReport).TotalSeconds >= 15)
         {
@@ -357,28 +338,22 @@ public class LSPatrolEnhancement : Script
                 pair.SmoothedDistance.ToString("0.0") +
                 "m | DIRECTION SIMILARITY: " +
                 similarity.ToString("0.00"));
-
             pair.LastReport = DateTime.UtcNow;
         }
     }
-
     // ==========================================
     // FULL OFFICER INTELLIGENCE SCAN
     // ==========================================
-
     private void ScanOfficers(Ped player)
     {
         try
         {
             Ped[] nearby =
                 World.GetNearbyPeds(player, 60f);
-
             List<Ped> visibleOfficers =
                 new List<Ped>();
-
             HashSet<int> detected =
                 new HashSet<int>();
-
             int total = 0;
             int combatCount = 0;
             int shootingCount = 0;
@@ -387,60 +362,45 @@ public class LSPatrolEnhancement : Script
             int walkingCount = 0;
             int stationaryCount = 0;
             int groupedCount = 0;
-
             foreach (Ped officer in nearby)
             {
                 if (officer == null ||
                     !officer.Exists())
                     continue;
-
                 if (officer.PedType != PedType.Cop)
                     continue;
-
                 visibleOfficers.Add(officer);
             }
-
             foreach (Ped officer in visibleOfficers)
             {
                 int handle = officer.Handle;
-
                 detected.Add(handle);
                 total++;
-
                 bool combat = Function.Call<bool>(
                     Hash.IS_PED_IN_COMBAT,
                     handle,
                     0);
-
                 bool shooting = Function.Call<bool>(
                     Hash.IS_PED_SHOOTING,
                     handle);
-
                 bool armed = Function.Call<bool>(
                     Hash.IS_PED_ARMED,
                     handle,
                     7);
-
                 bool inVehicle = Function.Call<bool>(
                     Hash.IS_PED_IN_ANY_VEHICLE,
                     handle,
                     false);
-
                 float speed = Function.Call<float>(
                     Hash.GET_ENTITY_SPEED,
                     handle);
-
                 if (combat)
                     combatCount++;
-
                 if (shooting)
                     shootingCount++;
-
                 if (armed)
                     armedCount++;
-
                 string state;
-
                 if (shooting)
                 {
                     state = "SHOOTING";
@@ -454,7 +414,6 @@ public class LSPatrolEnhancement : Script
                     state = speed > 2.0f
                         ? "DRIVING"
                         : "IN VEHICLE - STOPPED";
-
                     vehicleCount++;
                 }
                 else if (speed > 0.8f)
@@ -467,56 +426,43 @@ public class LSPatrolEnhancement : Script
                     state = "STATIONARY - IDLE";
                     stationaryCount++;
                 }
-
                 int nearbyOfficers = 0;
-
                 foreach (Ped other in visibleOfficers)
                 {
                     if (other.Handle == handle)
                         continue;
-
                     if (officer.Position.DistanceTo(
                         other.Position) <= 10f)
                     {
                         nearbyOfficers++;
                     }
                 }
-
                 int nearbyCivilians = 0;
-
                 Ped[] localPeople =
                     World.GetNearbyPeds(officer, 10f);
-
                 foreach (Ped person in localPeople)
                 {
                     if (person == null ||
                         !person.Exists())
                         continue;
-
                     if (person.Handle == handle)
                         continue;
-
                     if (person.PedType != PedType.Cop)
                         nearbyCivilians++;
                 }
-
                 if (nearbyOfficers > 0)
                     groupedCount++;
-
                 string context =
                     "OFFICERS: " +
                     nearbyOfficers +
                     " | OTHER PEDS: " +
                     nearbyCivilians;
-
                 OfficerRecord record;
-
                 if (!officers.TryGetValue(
                     handle,
                     out record))
                 {
                     record = new OfficerRecord();
-
                     record.Handle = handle;
                     record.Entity = officer;
                     record.State = "";
@@ -527,46 +473,40 @@ public class LSPatrolEnhancement : Script
                     record.LastSeen = DateTime.UtcNow;
                     record.LastReport = DateTime.MinValue;
                     record.LastStateChange = DateTime.UtcNow;
-
                     officers[handle] = record;
-
                     WriteLog(
                         "NEW OFFICER TRACKED | ID: " +
                         handle);
+                    if (shooting)
+                    {
+                        rapidShootingEvents++;
+                        WriteLog(
+                            "RAPID THREAT ALERT" +
+                            " | OFFICER: " + handle +
+                            " | EVENT: ALREADY SHOOTING WHEN TRACKED");
+                    }
                 }
-
                 // Refresh entity reference.
                 record.Entity = officer;
-
                 bool stateChanged =
                     record.State != state;
-
                 bool contextChanged =
                     record.Context != context;
-
                 bool weaponChanged =
                     record.Armed != armed;
-
                 bool combatChanged =
                     record.InCombat != combat;
-
-                bool shootingChanged =
-                    record.Shooting != shooting;
-
                 record.LastSeen = DateTime.UtcNow;
-
                 if (stateChanged)
                 {
                     record.LastStateChange =
                         DateTime.UtcNow;
-
                     WriteLog(
                         "BEHAVIOUR CHANGE | ID: " +
                         handle +
                         " | NEW STATE: " +
                         state);
                 }
-
                 if (weaponChanged)
                 {
                     WriteLog(
@@ -575,7 +515,6 @@ public class LSPatrolEnhancement : Script
                         " | WEAPON EQUIPPED: " +
                         armed);
                 }
-
                 if (combatChanged)
                 {
                     WriteLog(
@@ -584,32 +523,19 @@ public class LSPatrolEnhancement : Script
                         " | IN COMBAT: " +
                         combat);
                 }
-
-                if (shootingChanged)
-                {
-                    WriteLog(
-                        "SHOOTING STATE CHANGE | ID: " +
-                        handle +
-                        " | SHOOTING: " +
-                        shooting);
-                }
-
                 if (stateChanged ||
                     contextChanged ||
                     weaponChanged ||
                     combatChanged ||
-                    shootingChanged ||
                     (DateTime.UtcNow -
                      record.LastReport).TotalSeconds >= 15)
                 {
                     float playerDistance =
                         officer.Position.DistanceTo(
                             player.Position);
-
                     double duration =
                         (DateTime.UtcNow -
                          record.LastStateChange).TotalSeconds;
-
                     WriteLog(
                         "OFFICER ID: " +
                         handle +
@@ -630,20 +556,16 @@ public class LSPatrolEnhancement : Script
                         " | STATE DURATION: " +
                         duration.ToString("0") +
                         "s");
-
                     record.State = state;
                     record.Context = context;
                     record.Armed = armed;
                     record.InCombat = combat;
-                    record.Shooting = shooting;
                     record.LastReport = DateTime.UtcNow;
                 }
             }
-
             // Pair tracking.
             HashSet<string> seenPairs =
                 new HashSet<string>();
-
             for (int i = 0;
                  i < visibleOfficers.Count;
                  i++)
@@ -654,29 +576,22 @@ public class LSPatrolEnhancement : Script
                 {
                     Ped first = visibleOfficers[i];
                     Ped second = visibleOfficers[j];
-
                     float distance =
                         first.Position.DistanceTo(
                             second.Position);
-
                     int low = Math.Min(
                         first.Handle,
                         second.Handle);
-
                     int high = Math.Max(
                         first.Handle,
                         second.Handle);
-
                     string key =
                         low + "_" + high;
-
                     if (distance > 14f &&
                         !pairs.ContainsKey(key))
                         continue;
-
                     if (distance <= 14f)
                         seenPairs.Add(key);
-
                     UpdatePair(
                         key,
                         first,
@@ -684,11 +599,9 @@ public class LSPatrolEnhancement : Script
                         distance);
                 }
             }
-
             // Remove officers no longer detected.
             List<int> lostOfficers =
                 new List<int>();
-
             foreach (KeyValuePair<int, OfficerRecord> entry
                 in officers)
             {
@@ -699,20 +612,16 @@ public class LSPatrolEnhancement : Script
                     lostOfficers.Add(entry.Key);
                 }
             }
-
             foreach (int id in lostOfficers)
             {
                 WriteLog(
                     "OFFICER NO LONGER TRACKED | ID: " +
                     id);
-
                 officers.Remove(id);
             }
-
             // Remove stale pairs.
             List<string> lostPairs =
                 new List<string>();
-
             foreach (KeyValuePair<string, PairRecord> entry
                 in pairs)
             {
@@ -723,18 +632,15 @@ public class LSPatrolEnhancement : Script
                     lostPairs.Add(entry.Key);
                 }
             }
-
             foreach (string key in lostPairs)
             {
                 WriteLog(
                     "OFFICER GROUP TRACKING ENDED | PAIR: " +
                     key);
-
                 pairs.Remove(key);
             }
-
             WriteLog(
-                "PHASE 1H SCAN SUMMARY" +
+                "PHASE 1H.1 SCAN SUMMARY" +
                 " | Officers: " + total +
                 " | Combat: " + combatCount +
                 " | Shooting: " + shootingCount +
@@ -752,18 +658,15 @@ public class LSPatrolEnhancement : Script
                 ex.Message);
         }
     }
-
     // ==========================================
     // LOGGING
     // ==========================================
-
     private void WriteLog(string message)
     {
         try
         {
             if (string.IsNullOrEmpty(logPath))
                 return;
-
             File.AppendAllText(
                 logPath,
                 DateTime.Now.ToString("HH:mm:ss") +
