@@ -2,83 +2,13 @@
 using System;
 using System.IO;
 using GTA;
-
-public enum ThreatLevel
-{
-    Normal,
-    Caution,
-    High,
-    Critical
-}
-
-public enum OfficerAction
-{
-    ContinuePatrol,
-    Observe,
-    RequestBackup,
-    EmergencyResponse
-}
-
-public class SituationSnapshot
-{
-    public bool SuspiciousBehavior;
-    public bool WeaponObserved;
-    public bool WeaponPointedAtPerson;
-    public bool ConfirmedViolence;
-    public bool OfficerUnderAttack;
-}
-
-public class OfficerDecision
-{
-    public ThreatLevel Threat;
-    public OfficerAction Action;
-    public string Reason;
-}
-
-public static class PoliceIntelligence
-{
-    public static OfficerDecision Evaluate(SituationSnapshot s)
-    {
-        if (s.OfficerUnderAttack)
-            return new OfficerDecision {
-                Threat = ThreatLevel.Critical,
-                Action = OfficerAction.EmergencyResponse,
-                Reason = "Officer under attack"
-            };
-
-        if (s.ConfirmedViolence)
-            return new OfficerDecision {
-                Threat = ThreatLevel.Critical,
-                Action = OfficerAction.EmergencyResponse,
-                Reason = "Confirmed violence"
-            };
-
-        if (s.WeaponPointedAtPerson)
-            return new OfficerDecision {
-                Threat = ThreatLevel.High,
-                Action = OfficerAction.RequestBackup,
-                Reason = "Weapon pointed at person"
-            };
-
-        if (s.SuspiciousBehavior)
-            return new OfficerDecision {
-                Threat = ThreatLevel.Caution,
-                Action = OfficerAction.Observe,
-                Reason = "Suspicious behavior requires assessment"
-            };
-
-        return new OfficerDecision {
-            Threat = ThreatLevel.Normal,
-            Action = OfficerAction.ContinuePatrol,
-            Reason = "No immediate threat detected"
-        };
-    }
-}
+using GTA.Native;
 
 public class LSPatrolEnhancement : Script
 {
     private bool initialized = false;
     private string logPath;
+    private DateTime nextScan = DateTime.MinValue;
 
     public LSPatrolEnhancement()
     {
@@ -92,7 +22,6 @@ public class LSPatrolEnhancement : Script
 
             Directory.CreateDirectory(logDir);
             logPath = Path.Combine(logDir, "intelligence.log");
-
         }
         catch { }
 
@@ -101,64 +30,96 @@ public class LSPatrolEnhancement : Script
 
     private void OnTick(object sender, EventArgs e)
     {
-        if (initialized || Game.IsLoading) return;
+        if (Game.IsLoading) return;
 
         Ped player = Game.Player.Character;
         if (player == null || !player.Exists()) return;
 
-        initialized = true;
+        if (!initialized)
+        {
+            initialized = true;
 
-        RunDecisionTests();
+            GTA.UI.Notification.PostTicker(
+                "~b~[LSPatrol Enhancement]~s~ Live officer observation active.",
+                true
+            );
+        }
 
-        GTA.UI.Notification.PostTicker(
-            "~b~[LSPatrol Enhancement]~s~ Custom Police Intelligence initialized.",
-            true
-        );
+        if (DateTime.UtcNow < nextScan) return;
+
+        nextScan = DateTime.UtcNow.AddSeconds(3);
+
+        ObserveNearbyOfficers(player);
     }
 
-    private void RunDecisionTests()
+    private void ObserveNearbyOfficers(Ped player)
     {
-        Test("Innocent civilian", new SituationSnapshot());
-
-        Test("Suspicious behaviour", new SituationSnapshot {
-            SuspiciousBehavior = true
-        });
-
-        Test("Weapon visible but not threatening", new SituationSnapshot {
-            WeaponObserved = true
-        });
-
-        Test("Weapon pointed at person", new SituationSnapshot {
-            WeaponObserved = true,
-            WeaponPointedAtPerson = true
-        });
-
-        Test("Confirmed violence", new SituationSnapshot {
-            ConfirmedViolence = true
-        });
-
-        Test("Officer under attack", new SituationSnapshot {
-            OfficerUnderAttack = true
-        });
-    }
-
-    private void Test(string name, SituationSnapshot situation)
-    {
-        OfficerDecision result =
-            PoliceIntelligence.Evaluate(situation);
-
         try
         {
+            Ped[] nearby = World.GetNearbyPeds(player, 60f);
+
+            int officers = 0;
+            int inCombat = 0;
+            int armed = 0;
+
+            foreach (Ped officer in nearby)
+            {
+                if (officer == null || !officer.Exists())
+                    continue;
+
+                if (officer.PedType != PedType.Cop)
+                    continue;
+
+                officers++;
+
+                bool combat = Function.Call<bool>(
+                    Hash.IS_PED_IN_COMBAT,
+                    officer.Handle, 0
+                );
+
+                bool hasWeapon = Function.Call<bool>(
+                    Hash.IS_PED_ARMED,
+                    officer.Handle, 7
+                );
+
+                if (combat) inCombat++;
+                if (hasWeapon) armed++;
+
+                float distance = officer.Position.DistanceTo(
+                    player.Position
+                );
+
+                File.AppendAllText(
+                    logPath,
+                    DateTime.Now.ToString("HH:mm:ss") +
+                    " | Officer detected" +
+                    " | Distance: " + distance.ToString("0.0") + "m" +
+                    " | Combat: " + combat +
+                    " | Armed: " + hasWeapon +
+                    Environment.NewLine
+                );
+            }
+
             File.AppendAllText(
                 logPath,
                 DateTime.Now.ToString("HH:mm:ss") +
-                " | " + name +
-                " | Threat: " + result.Threat +
-                " | Action: " + result.Action +
-                " | " + result.Reason +
+                " | SCAN SUMMARY | Officers: " + officers +
+                " | In combat: " + inCombat +
+                " | Armed: " + armed +
                 Environment.NewLine
             );
         }
-        catch { }
+        catch (Exception ex)
+        {
+            try
+            {
+                File.AppendAllText(
+                    logPath,
+                    "SCAN ERROR: " + ex.Message +
+                    Environment.NewLine
+                );
+            }
+            catch { }
+        }
     }
 }
