@@ -3,6 +3,7 @@ using System.IO;
 using System.Collections.Generic;
 using GTA;
 using GTA.Native;
+using GTA.Math;
 
 public class LSPatrolEnhancement : Script
 {
@@ -19,8 +20,10 @@ public class LSPatrolEnhancement : Script
 
     private class PairRecord
     {
-        public float Distance;
-        public string Trend;
+        public float SmoothedDistance;
+        public string Status;
+        public string CandidateStatus;
+        public int CandidateCount;
         public DateTime LastSeen;
         public DateTime LastReport;
     }
@@ -49,7 +52,7 @@ public class LSPatrolEnhancement : Script
 
             logPath = Path.Combine(folder, "intelligence.log");
 
-            WriteLog("PHASE 1E SOCIAL INTELLIGENCE INITIALIZED");
+            WriteLog("PHASE 1F MOVEMENT INTELLIGENCE INITIALIZED");
         }
         catch { }
 
@@ -69,7 +72,7 @@ public class LSPatrolEnhancement : Script
             initialized = true;
 
             GTA.UI.Notification.PostTicker(
-                "~b~[LSPatrol Enhancement]~s~ Social intelligence online.",
+                "~b~[LSPatrol Enhancement]~s~ Movement intelligence online.",
                 true);
         }
 
@@ -78,6 +81,170 @@ public class LSPatrolEnhancement : Script
         nextScan = DateTime.UtcNow.AddSeconds(3);
 
         ScanOfficers(player);
+    }
+
+    private float GetMovementSimilarity(int first, int second)
+    {
+        try
+        {
+            Vector3 a = Function.Call<Vector3>(
+                Hash.GET_ENTITY_VELOCITY, first);
+
+            Vector3 b = Function.Call<Vector3>(
+                Hash.GET_ENTITY_VELOCITY, second);
+
+            float lengthA = (float)Math.Sqrt(
+                a.X * a.X + a.Y * a.Y + a.Z * a.Z);
+
+            float lengthB = (float)Math.Sqrt(
+                b.X * b.X + b.Y * b.Y + b.Z * b.Z);
+
+            if (lengthA < 0.8f || lengthB < 0.8f)
+                return 0f;
+
+            float dot =
+                (a.X * b.X + a.Y * b.Y + a.Z * b.Z) /
+                (lengthA * lengthB);
+
+            return Math.Max(-1f, Math.Min(1f, dot));
+        }
+        catch
+        {
+            return 0f;
+        }
+    }
+
+    private void UpdatePair(
+        string key,
+        Ped first,
+        Ped second,
+        float distance)
+    {
+        PairRecord pair;
+
+        if (!pairs.TryGetValue(key, out pair))
+        {
+            if (distance > 10f) return;
+
+            pair = new PairRecord();
+
+            pair.SmoothedDistance = distance;
+            pair.Status = "GROUPED";
+            pair.CandidateStatus = "GROUPED";
+            pair.CandidateCount = 0;
+            pair.LastSeen = DateTime.UtcNow;
+            pair.LastReport = DateTime.MinValue;
+
+            pairs[key] = pair;
+
+            WriteLog(
+                "OFFICER GROUP DETECTED | PAIR: " + key +
+                " | DISTANCE: " + distance.ToString("0.0") + "m" +
+                " | STATUS: GROUPED");
+
+            return;
+        }
+
+        pair.LastSeen = DateTime.UtcNow;
+
+        // Smooth distance changes to reduce noisy readings.
+        float previousDistance = pair.SmoothedDistance;
+
+        pair.SmoothedDistance =
+            (previousDistance * 0.65f) + (distance * 0.35f);
+
+        float change =
+            pair.SmoothedDistance - previousDistance;
+
+        float similarity = GetMovementSimilarity(
+            first.Handle, second.Handle);
+
+        float speedA = Function.Call<float>(
+            Hash.GET_ENTITY_SPEED, first.Handle);
+
+        float speedB = Function.Call<float>(
+            Hash.GET_ENTITY_SPEED, second.Handle);
+
+        string proposedStatus;
+
+        if (distance > 14f)
+        {
+            proposedStatus = "SEPARATED";
+        }
+        else if (speedA > 0.8f &&
+                 speedB > 0.8f &&
+                 similarity >= 0.65f)
+        {
+            proposedStatus = "MOVING TOGETHER";
+        }
+        else if (speedA > 0.8f &&
+                 speedB > 0.8f &&
+                 similarity <= -0.20f)
+        {
+            proposedStatus = "SEPARATING";
+        }
+        else if (change > 0.45f)
+        {
+            proposedStatus = "SEPARATING";
+        }
+        else if (change < -0.45f)
+        {
+            proposedStatus = "APPROACHING";
+        }
+        else if (distance <= 10f)
+        {
+            proposedStatus = "GROUPED";
+        }
+        else
+        {
+            proposedStatus = "SEPARATING";
+        }
+
+        // Require two consecutive scans before changing status.
+        if (proposedStatus == pair.Status)
+        {
+            pair.CandidateStatus = proposedStatus;
+            pair.CandidateCount = 0;
+        }
+        else
+        {
+            if (pair.CandidateStatus != proposedStatus)
+            {
+                pair.CandidateStatus = proposedStatus;
+                pair.CandidateCount = 1;
+            }
+            else
+            {
+                pair.CandidateCount++;
+            }
+
+            if (pair.CandidateCount >= 2)
+            {
+                pair.Status = proposedStatus;
+                pair.CandidateCount = 0;
+
+                WriteLog(
+                    "GROUP STATUS CHANGE | PAIR: " + key +
+                    " | STATUS: " + pair.Status +
+                    " | DISTANCE: " +
+                    distance.ToString("0.0") + "m" +
+                    " | MOVEMENT SIMILARITY: " +
+                    similarity.ToString("0.00"));
+            }
+        }
+
+        if ((DateTime.UtcNow - pair.LastReport).TotalSeconds >= 15)
+        {
+            WriteLog(
+                "GROUP MOVEMENT REPORT | PAIR: " + key +
+                " | STATUS: " + pair.Status +
+                " | DISTANCE: " +
+                pair.SmoothedDistance.ToString("0.0") + "m" +
+                " | DIRECTION SIMILARITY: " +
+                similarity.ToString("0.00"));
+
+            pair.LastReport = DateTime.UtcNow;
+        }
     }
 
     private void ScanOfficers(Ped player)
@@ -108,7 +275,6 @@ public class LSPatrolEnhancement : Script
                 visibleOfficers.Add(officer);
             }
 
-            // Process each officer.
             foreach (Ped officer in visibleOfficers)
             {
                 int handle = officer.Handle;
@@ -162,7 +328,6 @@ public class LSPatrolEnhancement : Script
                     stationaryCount++;
                 }
 
-                // Count nearby officers using the same 60m scan.
                 int nearbyOfficers = 0;
 
                 foreach (Ped other in visibleOfficers)
@@ -170,14 +335,10 @@ public class LSPatrolEnhancement : Script
                     if (other.Handle == handle)
                         continue;
 
-                    float distance =
-                        officer.Position.DistanceTo(other.Position);
-
-                    if (distance <= 10f)
+                    if (officer.Position.DistanceTo(other.Position) <= 10f)
                         nearbyOfficers++;
                 }
 
-                // Count nearby non-officer pedestrians.
                 int nearbyCivilians = 0;
 
                 Ped[] localPeople =
@@ -267,8 +428,8 @@ public class LSPatrolEnhancement : Script
                 }
             }
 
-            // Process unique officer pairs.
-            HashSet<string> seenPairs = new HashSet<string>();
+            HashSet<string> seenPairs =
+                new HashSet<string>();
 
             for (int i = 0; i < visibleOfficers.Count; i++)
             {
@@ -280,74 +441,23 @@ public class LSPatrolEnhancement : Script
                     float distance =
                         first.Position.DistanceTo(second.Position);
 
-                    if (distance > 10f)
-                        continue;
-
                     int low = Math.Min(first.Handle, second.Handle);
                     int high = Math.Max(first.Handle, second.Handle);
 
                     string key = low + "_" + high;
 
+                    if (distance > 14f && !pairs.ContainsKey(key))
+                        continue;
+
                     seenPairs.Add(key);
 
-                    PairRecord pair;
-
-                    if (!pairs.TryGetValue(key, out pair))
-                    {
-                        pair = new PairRecord();
-
-                        pair.Distance = distance;
-                        pair.Trend = "INITIAL";
-                        pair.LastSeen = DateTime.UtcNow;
-                        pair.LastReport = DateTime.MinValue;
-
-                        pairs[key] = pair;
-
-                        WriteLog(
-                            "OFFICER GROUP DETECTED | PAIR: " +
-                            key + " | DISTANCE: " +
-                            distance.ToString("0.0") + "m");
-
-                        continue;
-                    }
-
-                    float change = distance - pair.Distance;
-
-                    string trend;
-
-                    if (change < -0.75f)
-                        trend = "APPROACHING";
-                    else if (change > 0.75f)
-                        trend = "SEPARATING";
-                    else
-                        trend = "STAYING TOGETHER";
-
-                    bool trendChanged = pair.Trend != trend;
-
-                    pair.Distance = distance;
-                    pair.LastSeen = DateTime.UtcNow;
-
-                    if (trendChanged ||
-                        (DateTime.UtcNow - pair.LastReport)
-                            .TotalSeconds >= 15)
-                    {
-                        WriteLog(
-                            "GROUP BEHAVIOUR | PAIR: " + key +
-                            " | TREND: " + trend +
-                            " | DISTANCE: " +
-                            distance.ToString("0.0") + "m");
-
-                        pair.Trend = trend;
-                        pair.LastReport = DateTime.UtcNow;
-                    }
+                    UpdatePair(key, first, second, distance);
                 }
             }
 
-            // Clean up officers no longer detected.
             List<int> lostOfficers = new List<int>();
 
-            foreach (KeyValuePair<int, OfficerRecord> entry
-                in officers)
+            foreach (KeyValuePair<int, OfficerRecord> entry in officers)
             {
                 if (!detected.Contains(entry.Key) &&
                     (DateTime.UtcNow - entry.Value.LastSeen)
@@ -365,15 +475,14 @@ public class LSPatrolEnhancement : Script
                 officers.Remove(id);
             }
 
-            // Clean up officer pairs that are no longer nearby.
             List<string> lostPairs = new List<string>();
 
-            foreach (KeyValuePair<string, PairRecord> entry
-                in pairs)
+            foreach (KeyValuePair<string, PairRecord> entry in pairs)
             {
-                if (!seenPairs.Contains(entry.Key) &&
+                if ((!seenPairs.Contains(entry.Key) ||
+                     entry.Value.Status == "SEPARATED") &&
                     (DateTime.UtcNow - entry.Value.LastSeen)
-                        .TotalSeconds > 12)
+                        .TotalSeconds > 9)
                 {
                     lostPairs.Add(entry.Key);
                 }
@@ -382,14 +491,13 @@ public class LSPatrolEnhancement : Script
             foreach (string key in lostPairs)
             {
                 WriteLog(
-                    "OFFICER GROUP NO LONGER DETECTED | PAIR: " +
-                    key);
+                    "OFFICER GROUP TRACKING ENDED | PAIR: " + key);
 
                 pairs.Remove(key);
             }
 
             WriteLog(
-                "PHASE 1E SCAN SUMMARY" +
+                "PHASE 1F SCAN SUMMARY" +
                 " | Officers: " + total +
                 " | Combat: " + combatCount +
                 " | Vehicles: " + vehicleCount +
@@ -400,7 +508,7 @@ public class LSPatrolEnhancement : Script
         }
         catch (Exception ex)
         {
-            WriteLog("SOCIAL INTELLIGENCE ERROR: " + ex.Message);
+            WriteLog("MOVEMENT INTELLIGENCE ERROR: " + ex.Message);
         }
     }
 
