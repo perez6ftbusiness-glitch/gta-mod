@@ -1,0 +1,49 @@
+
+name: Build LSPatrolEnhancement
+
+on:
+  push:
+    paths:
+      - 'LSPatrolEnhancement.cs'
+      - '.github/workflows/build-enhancement.yml'
+      - 'ScriptHookVDotNet3.dll'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Generate project
+        run: |
+          cat << 'EOF' > LSPatrolEnhancement.csproj
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net48</TargetFramework>
+              <AssemblyName>LSPatrolEnhancement</AssemblyName>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="LSPatrolEnhancement.cs" />
+              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+              <Reference Include="ScriptHookVDotNet3">
+                <HintPath>ScriptHookVDotNet3.dll</HintPath>
+                <Private>false</Private>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+
+      - name: Build DLL
+        run: dotnet build LSPatrolEnhancement.csproj -c Release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LSPatrolEnhancement
+          path: bin/Release/net48/LSPatrolEnhancement.dll
