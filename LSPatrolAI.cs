@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Windows.Forms;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -9,7 +8,6 @@ using LemonUI.Menus;
 
 public class LSPatrolAI : Script {
     int nextScan = 0;
-    bool gHeld = false;
     ObjectPool pool = new ObjectPool();
     NativeMenu menu = new NativeMenu("STOP THE PED", "MOBILE PATROL");
     Ped target = null; bool follow = false; Random rng = new Random();
@@ -41,8 +39,7 @@ public class LSPatrolAI : Script {
 
     void OnTick(object s, EventArgs e) {
         pool.Process();
-        bool gNow = Game.IsKeyPressed(Keys.G);
-        if (gNow && !gHeld) {
+        if (Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 47)) {
             if (!menu.Visible) {
                 Ped b = null; float bd = 10f;
                 foreach (Ped p in World.GetNearbyPeds(Game.Player.Character, 10f))
@@ -51,7 +48,6 @@ public class LSPatrolAI : Script {
                 else GTA.UI.Notification.PostTicker("~y~Walk closer to a driver or ped.", true);
             } else menu.Visible = false;
         }
-        gHeld = gNow;
         if (Game.GameTime < nextScan) return;
         nextScan = Game.GameTime + 500;
         Ped me = Game.Player.Character; if (me == null || !me.Exists()) return;
