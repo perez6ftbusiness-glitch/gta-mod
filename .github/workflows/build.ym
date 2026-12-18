@@ -1,0 +1,31 @@
+name: Build LSPatrolAI
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile DLL
+        run: |
+          cat << 'EOF' > LSPatrolAI.csproj
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net48</TargetFramework>
+              <AssemblyName>LSPatrolAI</AssemblyName>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+              <Reference Include="ScriptHookVDotNet3"><HintPath>ScriptHookVDotNet3.dll</HintPath></Reference>
+              <Reference Include="LemonUI.SHVDN3"><HintPath>LemonUI.SHVDN3.dll</HintPath></Reference>
+              <Reference Include="System.Windows.Forms" />
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet build LSPatrolAI.csproj -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LSPatrolAI
+          path: bin/Release/net48/LSPatrolAI.dll
