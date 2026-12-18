@@ -1,3 +1,4 @@
+
 using System;
 using System.IO;
 using System.Collections.Generic;
@@ -13,6 +14,10 @@ public class LSPatrolEnhancement : Script
         public string State;
         public string Context;
         public bool Armed;
+        public bool Aiming;
+        public bool AimingAtPlayer;
+        public bool Shooting;
+        public bool InCombat;
         public DateTime LastSeen;
         public DateTime LastReport;
         public DateTime LastStateChange;
@@ -36,6 +41,7 @@ public class LSPatrolEnhancement : Script
 
     private string logPath;
     private bool initialized;
+    private bool lastPlayerArrested;
     private DateTime nextScan = DateTime.MinValue;
 
     public LSPatrolEnhancement()
@@ -52,7 +58,7 @@ public class LSPatrolEnhancement : Script
 
             logPath = Path.Combine(folder, "intelligence.log");
 
-            WriteLog("PHASE 1F MOVEMENT INTELLIGENCE INITIALIZED");
+            WriteLog("PHASE 1G THREAT AND COMBAT AWARENESS INITIALIZED");
         }
         catch { }
 
@@ -72,7 +78,7 @@ public class LSPatrolEnhancement : Script
             initialized = true;
 
             GTA.UI.Notification.PostTicker(
-                "~b~[LSPatrol Enhancement]~s~ Movement intelligence online.",
+                "~b~[LSPatrol Enhancement]~s~ Threat awareness online.",
                 true);
         }
 
@@ -81,6 +87,31 @@ public class LSPatrolEnhancement : Script
         nextScan = DateTime.UtcNow.AddSeconds(3);
 
         ScanOfficers(player);
+        ScanPlayerArrestState(player);
+    }
+
+    private void ScanPlayerArrestState(Ped player)
+    {
+        try
+        {
+            bool arrested = Function.Call<bool>(
+                Hash.IS_PED_BEING_ARRESTED,
+                player.Handle);
+
+            if (arrested != lastPlayerArrested)
+            {
+                lastPlayerArrested = arrested;
+
+                WriteLog(
+                    arrested
+                    ? "PLAYER ARREST STATE DETECTED"
+                    : "PLAYER ARREST STATE ENDED");
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("PLAYER STATE ERROR: " + ex.Message);
+        }
     }
 
     private float GetMovementSimilarity(int first, int second)
@@ -127,7 +158,6 @@ public class LSPatrolEnhancement : Script
             if (distance > 10f) return;
 
             pair = new PairRecord();
-
             pair.SmoothedDistance = distance;
             pair.Status = "GROUPED";
             pair.CandidateStatus = "GROUPED";
@@ -139,15 +169,29 @@ public class LSPatrolEnhancement : Script
 
             WriteLog(
                 "OFFICER GROUP DETECTED | PAIR: " + key +
-                " | DISTANCE: " + distance.ToString("0.0") + "m" +
-                " | STATUS: GROUPED");
+                " | DISTANCE: " + distance.ToString("0.0") +
+                "m | STATUS: GROUPED");
+
+            return;
+        }
+
+        // Do not refresh LastSeen after the pair separates.
+        if (distance > 14f)
+        {
+            pair.Status = "SEPARATED";
+            pair.CandidateStatus = "SEPARATED";
+            pair.CandidateCount = 0;
+
+            WriteLog(
+                "OFFICER PAIR SEPARATION DETECTED | PAIR: " +
+                key + " | DISTANCE: " +
+                distance.ToString("0.0") + "m");
 
             return;
         }
 
         pair.LastSeen = DateTime.UtcNow;
 
-        // Smooth distance changes to reduce noisy readings.
         float previousDistance = pair.SmoothedDistance;
 
         pair.SmoothedDistance =
@@ -167,13 +211,9 @@ public class LSPatrolEnhancement : Script
 
         string proposedStatus;
 
-        if (distance > 14f)
-        {
-            proposedStatus = "SEPARATED";
-        }
-        else if (speedA > 0.8f &&
-                 speedB > 0.8f &&
-                 similarity >= 0.65f)
+        if (speedA > 0.8f &&
+            speedB > 0.8f &&
+            similarity >= 0.65f)
         {
             proposedStatus = "MOVING TOGETHER";
         }
@@ -200,7 +240,6 @@ public class LSPatrolEnhancement : Script
             proposedStatus = "SEPARATING";
         }
 
-        // Require two consecutive scans before changing status.
         if (proposedStatus == pair.Status)
         {
             pair.CandidateStatus = proposedStatus;
@@ -263,6 +302,9 @@ public class LSPatrolEnhancement : Script
             int walkingCount = 0;
             int stationaryCount = 0;
             int groupedCount = 0;
+            int aimingCount = 0;
+            int aimingAtPlayerCount = 0;
+            int shootingCount = 0;
 
             foreach (Ped officer in nearby)
             {
@@ -291,11 +333,24 @@ public class LSPatrolEnhancement : Script
                 bool armed = Function.Call<bool>(
                     Hash.IS_PED_ARMED, handle, 7);
 
+                bool aiming = Function.Call<bool>(
+                    Hash.IS_PED_AIMING, handle);
+
+                bool aimingAtPlayer = aiming &&
+                    Function.Call<bool>(
+                        Hash.IS_PED_ON_TARGET,
+                        handle,
+                        player.Handle);
+
                 bool inVehicle = Function.Call<bool>(
                     Hash.IS_PED_IN_ANY_VEHICLE, handle, false);
 
                 float speed = Function.Call<float>(
                     Hash.GET_ENTITY_SPEED, handle);
+
+                if (aiming) aimingCount++;
+                if (aimingAtPlayer) aimingAtPlayerCount++;
+                if (shooting) shootingCount++;
 
                 string state;
 
@@ -303,6 +358,15 @@ public class LSPatrolEnhancement : Script
                 {
                     state = "SHOOTING";
                     combatCount++;
+                }
+                else if (aimingAtPlayer)
+                {
+                    state = "AIMING AT PLAYER";
+                    combatCount++;
+                }
+                else if (aiming)
+                {
+                    state = "AIMING";
                 }
                 else if (combat)
                 {
@@ -373,6 +437,10 @@ public class LSPatrolEnhancement : Script
                     record.State = "";
                     record.Context = "";
                     record.Armed = armed;
+                    record.Aiming = aiming;
+                    record.AimingAtPlayer = aimingAtPlayer;
+                    record.Shooting = shooting;
+                    record.InCombat = combat;
                     record.LastSeen = DateTime.UtcNow;
                     record.LastReport = DateTime.MinValue;
                     record.LastStateChange = DateTime.UtcNow;
@@ -386,6 +454,11 @@ public class LSPatrolEnhancement : Script
                 bool stateChanged = record.State != state;
                 bool contextChanged = record.Context != context;
                 bool weaponChanged = record.Armed != armed;
+                bool aimingChanged = record.Aiming != aiming;
+                bool targetChanged =
+                    record.AimingAtPlayer != aimingAtPlayer;
+                bool shootingChanged = record.Shooting != shooting;
+                bool combatChanged = record.InCombat != combat;
 
                 record.LastSeen = DateTime.UtcNow;
 
@@ -398,10 +471,39 @@ public class LSPatrolEnhancement : Script
                         " | NEW STATE: " + state);
                 }
 
+                if (aimingChanged)
+                {
+                    WriteLog(
+                        "AIMING STATE CHANGE | ID: " + handle +
+                        " | AIMING: " + aiming);
+                }
+
+                if (targetChanged)
+                {
+                    WriteLog(
+                        "PLAYER TARGET STATE CHANGE | ID: " + handle +
+                        " | AIMING AT PLAYER: " + aimingAtPlayer);
+                }
+
+                if (shootingChanged)
+                {
+                    WriteLog(
+                        "SHOOTING STATE CHANGE | ID: " + handle +
+                        " | SHOOTING: " + shooting);
+                }
+
+                if (combatChanged)
+                {
+                    WriteLog(
+                        "COMBAT STATE CHANGE | ID: " + handle +
+                        " | COMBAT: " + combat);
+                }
+
                 if (stateChanged || contextChanged ||
-                    weaponChanged ||
-                    (DateTime.UtcNow - record.LastReport)
-                        .TotalSeconds >= 15)
+                    weaponChanged || aimingChanged ||
+                    targetChanged || shootingChanged ||
+                    combatChanged ||
+                    (DateTime.UtcNow - record.LastReport).TotalSeconds >= 15)
                 {
                     float playerDistance =
                         officer.Position.DistanceTo(player.Position);
@@ -416,6 +518,10 @@ public class LSPatrolEnhancement : Script
                         " | PLAYER DISTANCE: " +
                         playerDistance.ToString("0.0") + "m" +
                         " | WEAPON EQUIPPED: " + armed +
+                        " | AIMING: " + aiming +
+                        " | AIMING AT PLAYER: " + aimingAtPlayer +
+                        " | SHOOTING: " + shooting +
+                        " | COMBAT: " + combat +
                         " | SPEED: " + speed.ToString("0.0") +
                         " | CONTEXT: " + context +
                         " | STATE DURATION: " +
@@ -424,6 +530,10 @@ public class LSPatrolEnhancement : Script
                     record.State = state;
                     record.Context = context;
                     record.Armed = armed;
+                    record.Aiming = aiming;
+                    record.AimingAtPlayer = aimingAtPlayer;
+                    record.Shooting = shooting;
+                    record.InCombat = combat;
                     record.LastReport = DateTime.UtcNow;
                 }
             }
@@ -446,8 +556,13 @@ public class LSPatrolEnhancement : Script
 
                     string key = low + "_" + high;
 
-                    if (distance > 14f && !pairs.ContainsKey(key))
+                    if (distance > 14f)
+                    {
+                        if (pairs.ContainsKey(key))
+                            UpdatePair(key, first, second, distance);
+
                         continue;
+                    }
 
                     seenPairs.Add(key);
 
@@ -460,8 +575,7 @@ public class LSPatrolEnhancement : Script
             foreach (KeyValuePair<int, OfficerRecord> entry in officers)
             {
                 if (!detected.Contains(entry.Key) &&
-                    (DateTime.UtcNow - entry.Value.LastSeen)
-                        .TotalSeconds > 12)
+                    (DateTime.UtcNow - entry.Value.LastSeen).TotalSeconds > 12)
                 {
                     lostOfficers.Add(entry.Key);
                 }
@@ -481,8 +595,7 @@ public class LSPatrolEnhancement : Script
             {
                 if ((!seenPairs.Contains(entry.Key) ||
                      entry.Value.Status == "SEPARATED") &&
-                    (DateTime.UtcNow - entry.Value.LastSeen)
-                        .TotalSeconds > 9)
+                    (DateTime.UtcNow - entry.Value.LastSeen).TotalSeconds > 9)
                 {
                     lostPairs.Add(entry.Key);
                 }
@@ -497,18 +610,21 @@ public class LSPatrolEnhancement : Script
             }
 
             WriteLog(
-                "PHASE 1F SCAN SUMMARY" +
+                "PHASE 1G SCAN SUMMARY" +
                 " | Officers: " + total +
                 " | Combat: " + combatCount +
                 " | Vehicles: " + vehicleCount +
                 " | Walking: " + walkingCount +
                 " | Stationary: " + stationaryCount +
                 " | Grouped Officers: " + groupedCount +
+                " | Aiming: " + aimingCount +
+                " | Aiming At Player: " + aimingAtPlayerCount +
+                " | Shooting: " + shootingCount +
                 " | Active Pairs: " + pairs.Count);
         }
         catch (Exception ex)
         {
-            WriteLog("MOVEMENT INTELLIGENCE ERROR: " + ex.Message);
+            WriteLog("THREAT INTELLIGENCE ERROR: " + ex.Message);
         }
     }
 
