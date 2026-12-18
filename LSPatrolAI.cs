@@ -25,22 +25,30 @@ public class LSPatrolAI : Script {
         var iSr = new NativeItem("Pat Down / Search Ped");
         var iDs = new NativeItem("Dismiss (Free to Go)");
 
-        iID.Activated += (s, e) => { if (Ok()) { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true); GTA.UI.Notification.Show("~b~[DISPATCH MDC]~s~\n" + Rec(target)); } };
-        iEx.Activated += (s, e) => { if (Ok()) { if (target.IsInVehicle()) target.Task.LeaveVehicle(); else target.Task.TurnTo(Game.Player.Character); GTA.UI.Notification.Show("~b~Officer:~s~ Step out and stand right here."); } };
-        iLn.Activated += (s, e) => { if (!Ok()) return; Vehicle c = World.GetClosestVehicle(Game.Player.Character.Position, 18f); if (c != null) { Vector3 p = c.GetOffsetPosition(new Vector3(1.15f, 0.5f, 0f)); Function.Call(Hash.TASK_START_SCENARIO_AT_POSITION, target.Handle, "WORLD_HUMAN_LEANING", p.X, p.Y, p.Z, c.Heading + 90f, 0, true, true); } else target.Task.StartScenario("WORLD_HUMAN_LEANING", target.Position); };
-        iSt.Activated += (s, e) => { if (Ok()) target.Task.StartScenario("WORLD_HUMAN_PICNIC", target.Position); };
+        iID.Activated += (s, e) => { if (Ok()) { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true); GTA.UI.Notification.PostTicker("~b~[DISPATCH MDC]~s~\n" + Rec(target), true); } };
+        iEx.Activated += (s, e) => { if (Ok()) { if (target.IsInVehicle()) target.Task.LeaveVehicle(); else target.Task.TurnTo(Game.Player.Character); GTA.UI.Notification.PostTicker("~b~Officer:~s~ Step out and stand right here.", true); } };
+        iLn.Activated += (s, e) => { if (!Ok()) return; Vehicle c = World.GetClosestVehicle(Game.Player.Character.Position, 18f); if (c != null) { Vector3 p = c.GetOffsetPosition(new Vector3(1.15f, 0.5f, 0f)); Function.Call(Hash.TASK_START_SCENARIO_AT_POSITION, target.Handle, "WORLD_HUMAN_LEANING", p.X, p.Y, p.Z, c.Heading + 90f, 0, true, true); } else target.Task.StartScenario("WORLD_HUMAN_LEANING", target.Position, target.Heading); };
+        iSt.Activated += (s, e) => { if (Ok()) target.Task.StartScenario("WORLD_HUMAN_PICNIC", target.Position, target.Heading); };
         iFl.Activated += (s, e) => { if (!Ok()) return; follow = !follow; if (follow) target.Task.FollowToOffsetFromEntity(Game.Player.Character, new Vector3(0f, -1.4f, 0f), 1.5f, -1, 1f, true); else { target.Task.ClearAll(); target.Task.StandStill(-1); } };
-        iSr.Activated += (s, e) => { if (!Ok()) return; Game.Player.Character.Task.PlayAnimation("amb@prop_human_bum_bin@base", "base", 8f, 1800, AnimationFlags.UpperBodyOnly); GTA.UI.Notification.Show(rng.Next(100) < 35 ? "~r~Found: Unlicensed 9mm & Fake ID" : "~g~Found: Wallet, Phone, Valid ID"); };
-        iDs.Activated += (s, e) => { if (!Ok()) return; follow = false; target.Task.ClearAll(); target.BlockPermanentEvents = false; if (target.LastVehicle != null && target.LastVehicle.Exists()) target.Task.CruiseWithVehicle(target.LastVehicle, 18f, DrivingStyle.Normal); else target.Task.WanderAround(); menu.Visible = false; };
+        iSr.Activated += (s, e) => { if (!Ok()) return; Game.Player.Character.Task.PlayAnimation("amb@prop_human_bum_bin@base", "base", 8f, 1800, AnimationFlags.UpperBodyOnly); GTA.UI.Notification.PostTicker(rng.Next(100) < 35 ? "~r~Found: Unlicensed 9mm & Fake ID" : "~g~Found: Wallet, Phone, Valid ID", true); };
+        iDs.Activated += (s, e) => { if (!Ok()) return; follow = false; target.Task.ClearAll(); target.BlockPermanentEvents = false; if (target.LastVehicle != null && target.LastVehicle.Exists()) target.Task.CruiseWithVehicle(target.LastVehicle, 18f, VehicleDrivingFlags.Normal); else target.Task.WanderAround(); menu.Visible = false; };
 
         menu.Add(iID); menu.Add(iEx); menu.Add(iLn); menu.Add(iSt); menu.Add(iFl); menu.Add(iSr); menu.Add(iDs);
         pool.Add(menu);
         Tick += OnTick;
-        KeyDown += (s, e) => { if (e.KeyCode == Keys.G) { if (!menu.Visible) { Ped b = null; float bd = 10f; foreach (Ped p in World.GetNearbyPeds(Game.Player.Character, 10f)) if (p != null && p.Exists() && p.IsAlive && !p.IsPlayer && p.Position.DistanceTo(Game.Player.Character.Position) < bd) { bd = p.Position.DistanceTo(Game.Player.Character.Position); b = p; } if (b != null) { target = b; target.BlockPermanentEvents = true; menu.Visible = true; } else GTA.UI.Notification.Show("~y~Walk closer to a driver or ped."); } else menu.Visible = false; } };
     }
 
     void OnTick(object s, EventArgs e) {
         pool.Process();
+        if (Game.IsKeyJustPressed(Keys.G)) {
+            if (!menu.Visible) {
+                Ped b = null; float bd = 10f;
+                foreach (Ped p in World.GetNearbyPeds(Game.Player.Character, 10f))
+                    if (p != null && p.Exists() && p.IsAlive && !p.IsPlayer && p.Position.DistanceTo(Game.Player.Character.Position) < bd) { bd = p.Position.DistanceTo(Game.Player.Character.Position); b = p; }
+                if (b != null) { target = b; target.BlockPermanentEvents = true; menu.Visible = true; }
+                else GTA.UI.Notification.PostTicker("~y~Walk closer to a driver or ped.", true);
+            } else menu.Visible = false;
+        }
         if (Game.GameTime < nextScan) return;
         nextScan = Game.GameTime + 500;
         Ped me = Game.Player.Character; if (me == null || !me.Exists()) return;
