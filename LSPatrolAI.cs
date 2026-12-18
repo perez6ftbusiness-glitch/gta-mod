@@ -9,6 +9,7 @@ using LemonUI.Menus;
 
 public class LSPatrolAI : Script {
     int nextScan = 0;
+    bool gHeld = false;
     ObjectPool pool = new ObjectPool();
     NativeMenu menu = new NativeMenu("STOP THE PED", "MOBILE PATROL");
     Ped target = null; bool follow = false; Random rng = new Random();
@@ -27,11 +28,11 @@ public class LSPatrolAI : Script {
 
         iID.Activated += (s, e) => { if (Ok()) { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true); GTA.UI.Notification.PostTicker("~b~[DISPATCH MDC]~s~\n" + Rec(target), true); } };
         iEx.Activated += (s, e) => { if (Ok()) { if (target.IsInVehicle()) target.Task.LeaveVehicle(); else target.Task.TurnTo(Game.Player.Character); GTA.UI.Notification.PostTicker("~b~Officer:~s~ Step out and stand right here.", true); } };
-        iLn.Activated += (s, e) => { if (!Ok()) return; Vehicle c = World.GetClosestVehicle(Game.Player.Character.Position, 18f); if (c != null) { Vector3 p = c.GetOffsetPosition(new Vector3(1.15f, 0.5f, 0f)); Function.Call(Hash.TASK_START_SCENARIO_AT_POSITION, target.Handle, "WORLD_HUMAN_LEANING", p.X, p.Y, p.Z, c.Heading + 90f, 0, true, true); } else target.Task.StartScenario("WORLD_HUMAN_LEANING", target.Position, target.Heading); };
-        iSt.Activated += (s, e) => { if (Ok()) target.Task.StartScenario("WORLD_HUMAN_PICNIC", target.Position, target.Heading); };
+        iLn.Activated += (s, e) => { if (!Ok()) return; Vehicle c = World.GetClosestVehicle(Game.Player.Character.Position, 18f); if (c != null) { Vector3 p = c.GetOffsetPosition(new Vector3(1.15f, 0.5f, 0f)); Function.Call(Hash.TASK_START_SCENARIO_AT_POSITION, target.Handle, "WORLD_HUMAN_LEANING", p.X, p.Y, p.Z, c.Heading + 90f, 0, true, true); } else Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, target.Handle, "WORLD_HUMAN_LEANING", 0, true); };
+        iSt.Activated += (s, e) => { if (Ok()) Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, target.Handle, "WORLD_HUMAN_PICNIC", 0, true); };
         iFl.Activated += (s, e) => { if (!Ok()) return; follow = !follow; if (follow) target.Task.FollowToOffsetFromEntity(Game.Player.Character, new Vector3(0f, -1.4f, 0f), 1.5f, -1, 1f, true); else { target.Task.ClearAll(); target.Task.StandStill(-1); } };
         iSr.Activated += (s, e) => { if (!Ok()) return; Game.Player.Character.Task.PlayAnimation("amb@prop_human_bum_bin@base", "base", 8f, 1800, AnimationFlags.UpperBodyOnly); GTA.UI.Notification.PostTicker(rng.Next(100) < 35 ? "~r~Found: Unlicensed 9mm & Fake ID" : "~g~Found: Wallet, Phone, Valid ID", true); };
-        iDs.Activated += (s, e) => { if (!Ok()) return; follow = false; target.Task.ClearAll(); target.BlockPermanentEvents = false; if (target.LastVehicle != null && target.LastVehicle.Exists()) target.Task.CruiseWithVehicle(target.LastVehicle, 18f, VehicleDrivingFlags.Normal); else target.Task.WanderAround(); menu.Visible = false; };
+        iDs.Activated += (s, e) => { if (!Ok()) return; follow = false; target.Task.ClearAll(); target.BlockPermanentEvents = false; if (target.LastVehicle != null && target.LastVehicle.Exists()) Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, target.Handle, target.LastVehicle.Handle, 18f, 786603); else Function.Call(Hash.TASK_WANDER_STANDARD, target.Handle, 10f, 10); menu.Visible = false; };
 
         menu.Add(iID); menu.Add(iEx); menu.Add(iLn); menu.Add(iSt); menu.Add(iFl); menu.Add(iSr); menu.Add(iDs);
         pool.Add(menu);
@@ -40,7 +41,8 @@ public class LSPatrolAI : Script {
 
     void OnTick(object s, EventArgs e) {
         pool.Process();
-        if (Game.IsKeyJustPressed(Keys.G)) {
+        bool gNow = Game.IsKeyPressed(Keys.G);
+        if (gNow && !gHeld) {
             if (!menu.Visible) {
                 Ped b = null; float bd = 10f;
                 foreach (Ped p in World.GetNearbyPeds(Game.Player.Character, 10f))
@@ -49,6 +51,7 @@ public class LSPatrolAI : Script {
                 else GTA.UI.Notification.PostTicker("~y~Walk closer to a driver or ped.", true);
             } else menu.Visible = false;
         }
+        gHeld = gNow;
         if (Game.GameTime < nextScan) return;
         nextScan = Game.GameTime + 500;
         Ped me = Game.Player.Character; if (me == null || !me.Exists()) return;
