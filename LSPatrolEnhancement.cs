@@ -114,12 +114,13 @@ public class LSPatrolEnhancement : Script
                 folder,
                 "intelligence.log");
 
-            WriteLog("PHASE 1K MULTI-OFFICER INTELLIGENCE INITIALIZED");
+            WriteLog("PHASE 1K.1 CORRECTED INTELLIGENCE INITIALIZED");
             WriteLog("PHASE 1H.1 RAPID GUNFIRE MONITOR PRESERVED");
             WriteLog("PHASE 1I COMBAT TARGET INTELLIGENCE PRESERVED");
             WriteLog("PHASE 1J INCIDENT INTELLIGENCE PRESERVED");
-            WriteLog("PHASE 1K SHARED INCIDENT COORDINATION ONLINE");
-            WriteLog("PRIMARY OFFICER / SUPPORTING OFFICERS / REINFORCEMENTS ONLINE");
+            WriteLog("PHASE 1K SHARED INCIDENT COORDINATION PRESERVED");
+            WriteLog("SHOOTING EVENT ACCOUNTING FIX ONLINE");
+            WriteLog("INCIDENT CONTINUITY FIX ONLINE");
         }
         catch { }
 
@@ -141,7 +142,7 @@ public class LSPatrolEnhancement : Script
             initialized = true;
 
             GTA.UI.Notification.PostTicker(
-                "~b~[LSPatrol Enhancement]~s~ Phase 1K online.",
+                "~b~[LSPatrol Enhancement]~s~ Phase 1K.1 online.",
                 true);
         }
 
@@ -156,6 +157,7 @@ public class LSPatrolEnhancement : Script
         if (now >= nextScan)
         {
             nextScan = now.AddSeconds(3);
+
             ScanOfficers(player);
             MaintainIncidents();
         }
@@ -165,7 +167,7 @@ public class LSPatrolEnhancement : Script
             nextMonitorReport = now.AddSeconds(15);
 
             WriteLog(
-                "PHASE 1K MONITOR STATISTICS" +
+                "PHASE 1K.1 MONITOR STATISTICS" +
                 " | SHOOTING CHECKS: " + rapidChecks +
                 " | SHOOTING EVENTS: " + rapidShootingEvents +
                 " | SHOOTING ERRORS: " + rapidErrors +
@@ -241,6 +243,8 @@ public class LSPatrolEnhancement : Script
                                 " | EVENT: SHOOTING STARTED");
 
                             UpdateIncident(record);
+
+                            RecordIncidentShootingEvent(record);
                         }
                         else
                         {
@@ -523,11 +527,61 @@ public class LSPatrolEnhancement : Script
         }
     }
 
+    // ==========================================
+    // INCIDENT SHOOTING EVENT ACCOUNTING
+    // ==========================================
+
+    private void RecordIncidentShootingEvent(
+        OfficerRecord record)
+    {
+        if (record.IncidentId == 0)
+            return;
+
+        SharedIncident incident;
+
+        if (incidents.TryGetValue(
+            record.IncidentId,
+            out incident))
+        {
+            incident.ShootingEvents++;
+
+            WriteLog(
+                "INCIDENT SHOOTING EVENT RECORDED" +
+                " | INCIDENT: " + incident.Id +
+                " | OFFICER: " + record.Handle +
+                " | TOTAL SHOOTING EVENTS: " +
+                incident.ShootingEvents);
+        }
+    }
+
+    // ==========================================
+    // SHARED INCIDENT LOOKUP
+    // ==========================================
+
     private SharedIncident FindSharedIncident(
         OfficerRecord record)
     {
-        // Only merge officers when they have
-        // the same identified target entity.
+        // Preserve an existing assignment when
+        // the officer temporarily loses the target.
+
+        if (record.IncidentId != 0)
+        {
+            SharedIncident currentIncident;
+
+            if (incidents.TryGetValue(
+                record.IncidentId,
+                out currentIncident))
+            {
+                if (record.TargetHandle == 0 ||
+                    currentIncident.TargetHandle == 0 ||
+                    currentIncident.TargetHandle == record.TargetHandle)
+                {
+                    return currentIncident;
+                }
+            }
+        }
+
+        // Merge officers targeting the same entity.
 
         if (record.TargetHandle == 0)
             return null;
@@ -543,6 +597,10 @@ public class LSPatrolEnhancement : Script
 
         return null;
     }
+
+    // ==========================================
+    // INCIDENT CREATION
+    // ==========================================
 
     private SharedIncident CreateSharedIncident(
         OfficerRecord record)
@@ -579,14 +637,16 @@ public class LSPatrolEnhancement : Script
         return incident;
     }
 
+    // ==========================================
+    // OFFICER ASSIGNMENT
+    // ==========================================
+
     private void AssignOfficer(
         OfficerRecord record,
         SharedIncident incident)
     {
         if (record.IncidentId == incident.Id)
             return;
-
-        // Detach from any previous incident.
 
         if (record.IncidentId != 0)
         {
@@ -639,6 +699,10 @@ public class LSPatrolEnhancement : Script
             " | ASSIGNED OFFICERS: " +
             incident.Officers.Count);
     }
+
+    // ==========================================
+    // SHARED THREAT REASSESSMENT
+    // ==========================================
 
     private void ReassessSharedThreat(
         SharedIncident incident)
@@ -696,6 +760,10 @@ public class LSPatrolEnhancement : Script
                 " | TO: " + highestThreat);
         }
     }
+
+    // ==========================================
+    // INCIDENT MAINTENANCE
+    // ==========================================
 
     private void MaintainIncidents()
     {
@@ -763,6 +831,10 @@ public class LSPatrolEnhancement : Script
         }
     }
 
+    // ==========================================
+    // CONSOLIDATED INCIDENT REPORT
+    // ==========================================
+
     private void WriteSharedIncidentReport(
         SharedIncident incident)
     {
@@ -771,7 +843,7 @@ public class LSPatrolEnhancement : Script
              incident.StartTime).TotalSeconds;
 
         WriteLog(
-            "PHASE 1K CONSOLIDATED INCIDENT REPORT" +
+            "PHASE 1K.1 CONSOLIDATED INCIDENT REPORT" +
             " | INCIDENT: " + incident.Id +
             " | PRIMARY OFFICER: " + incident.PrimaryOfficer +
             " | SUPPORTING OFFICERS: " +
@@ -786,6 +858,10 @@ public class LSPatrolEnhancement : Script
             " | DURATION: " +
             duration.ToString("0") + "s");
     }
+
+    // ==========================================
+    // INCIDENT RESOLUTION
+    // ==========================================
 
     private void ResolveSharedIncident(int id)
     {
@@ -1170,8 +1246,12 @@ public class LSPatrolEnhancement : Script
 
                 OfficerRecord record;
 
+                bool newlyTracked = false;
+
                 if (!officers.TryGetValue(handle, out record))
                 {
+                    newlyTracked = true;
+
                     record = new OfficerRecord();
 
                     record.Handle = handle;
@@ -1203,6 +1283,8 @@ public class LSPatrolEnhancement : Script
                     if (shooting)
                     {
                         rapidShootingEvents++;
+
+                        record.IncidentShootingEvents++;
 
                         WriteLog(
                             "OFFICER ALREADY SHOOTING WHEN TRACKED" +
@@ -1283,6 +1365,14 @@ public class LSPatrolEnhancement : Script
                     shooting);
 
                 UpdateIncident(record);
+
+                // Count the initial shooting event only
+                // after the officer has an incident assignment.
+
+                if (newlyTracked && shooting)
+                {
+                    RecordIncidentShootingEvent(record);
+                }
             }
 
             // Officer pair tracking.
@@ -1375,7 +1465,7 @@ public class LSPatrolEnhancement : Script
             }
 
             WriteLog(
-                "PHASE 1K INTELLIGENCE SUMMARY" +
+                "PHASE 1K.1 INTELLIGENCE SUMMARY" +
                 " | OFFICERS: " + total +
                 " | COMBAT: " + combatCount +
                 " | SHOOTING: " + shootingCount +
