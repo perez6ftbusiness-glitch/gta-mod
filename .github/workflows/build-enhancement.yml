@@ -1,60 +1,31 @@
 name: Build LSPatrolEnhancement
-
-on:
-  push:
-    paths:
-      - 'LSPatrolEnhancement.cs'
-      - 'LSPatrolAI.cs'
-      - '.github/workflows/build-enhancement.yml'
-      - 'ScriptHookVDotNet3.dll'
-  workflow_dispatch:
-
+on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: windows-latest
-
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-
-      - name: Generate project
-        shell: pwsh
+      - name: Build Both DLLs
         run: |
-          @'
+          cat << 'EOF' > LSPatrolHudBridge.csproj
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
               <TargetFramework>net48</TargetFramework>
-              <AssemblyName>LSPatrolEnhancement</AssemblyName>
+              <AssemblyName>LSPatrolHudBridge</AssemblyName>
               <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
             </PropertyGroup>
-
             <ItemGroup>
-              <Compile Include="LSPatrolEnhancement.cs" />
-
-              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48"
-                                Version="1.0.3"
-                                PrivateAssets="All" />
-
-              <Reference Include="ScriptHookVDotNet3">
-                <HintPath>ScriptHookVDotNet3.dll</HintPath>
-                <Private>false</Private>
-              </Reference>
-
-              <Reference Include="System.Windows.Forms" />
+              <Compile Include="LSPatrolHudBridge.cs" />
+              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+              <Reference Include="ScriptHookVDotNet3"><HintPath>ScriptHookVDotNet3.dll</HintPath></Reference>
             </ItemGroup>
           </Project>
-          '@ | Set-Content LSPatrolEnhancement.csproj
-
-      - name: Build DLL
-        run: dotnet build LSPatrolEnhancement.csproj -c Release
-
-      - name: Upload DLL
-        uses: actions/upload-artifact@v4
+          EOF
+          dotnet build LSPatrolHudBridge.csproj -c Release
+      - uses: actions/upload-artifact@v4
         with:
-          name: LSPatrolEnhancement
-          path: bin/Release/net48/LSPatrolEnhancement.dll
+          name: LSPatrolHudBridge
+          path: bin/Release/net48/LSPatrolHudBridge.dll
