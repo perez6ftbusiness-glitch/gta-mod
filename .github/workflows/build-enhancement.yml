@@ -4,24 +4,28 @@ on:
   push:
     paths:
       - 'LSPatrolEnhancement.cs'
+      - 'LSPatrolAI.cs'
       - '.github/workflows/build-enhancement.yml'
       - 'ScriptHookVDotNet3.dll'
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
       - name: Generate project
+        shell: pwsh
         run: |
-          cat << 'EOF' > LSPatrolEnhancement.csproj
+          @'
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
               <TargetFramework>net48</TargetFramework>
@@ -41,17 +45,16 @@ jobs:
                 <Private>false</Private>
               </Reference>
 
-              <Reference Include="System.Windows.Forms">
-                <HintPath>$(NuGetPackageRoot)microsoft.netframework.referenceassemblies.net48/1.0.3/build/.NETFramework/v4.8/System.Windows.Forms.dll</HintPath>
-              </Reference>
+              <Reference Include="System.Windows.Forms" />
             </ItemGroup>
           </Project>
-          EOF
+          '@ | Set-Content LSPatrolEnhancement.csproj
 
       - name: Build DLL
         run: dotnet build LSPatrolEnhancement.csproj -c Release
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
         with:
           name: LSPatrolEnhancement
           path: bin/Release/net48/LSPatrolEnhancement.dll
