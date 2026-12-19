@@ -8,6 +8,10 @@ public class LSPatrolEnhancement : Script
 {
     private bool announced = false;
     private int nextScan = 0;
+    private readonly int[] copDoors = {
+        631614199, -1320876379, 185711165, -2023754432,
+        -1033001619, 1557126584, -1437850419, 749848321
+    };
 
     public LSPatrolEnhancement()
     {
@@ -17,7 +21,7 @@ public class LSPatrolEnhancement : Script
             string logDir = Path.Combine(baseDir, "LSPatrolEnhancement");
             Directory.CreateDirectory(logDir);
             File.AppendAllText(Path.Combine(logDir, "startup.log"),
-                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] Full LSPD & SWAT AI Active\n");
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] LSPD/SWAT AI + Station Doors Active\n");
         }
         catch { }
 
@@ -32,17 +36,23 @@ public class LSPatrolEnhancement : Script
 
     private void OnTick(object sender, EventArgs e)
     {
-        if (!announced && !Game.IsLoading && Game.Player.Character != null && Game.Player.Character.Exists())
+        if (!announced && Game.Player.Character != null && Game.Player.Character.Exists())
         {
             announced = true;
-            GTA.UI.Notification.PostTicker("~b~[LSPatrol Enhancement]~s~ LSPD & SWAT Tactical AI (~g~Active~s~).", true);
+            Function.Call(Hash.REQUEST_IPL, "v_int_40");
+            GTA.UI.Notification.PostTicker("~b~[LSPatrol Enhancement]~s~ LSPD/SWAT AI & Station Doors (~g~Active~s~).", true);
         }
 
-        if (Game.IsLoading || Math.Sign(nextScan - Game.GameTime) == 1) return;
+        if (Math.Sign(nextScan - Game.GameTime) == 1) return;
         nextScan = Game.GameTime + 450;
 
         Ped me = Game.Player.Character;
         if (me == null || !me.Exists()) return;
+
+        foreach (int dh in copDoors)
+        {
+            Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
+        }
 
         Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
         bool gunThreat = false;
@@ -138,4 +148,3 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
-
