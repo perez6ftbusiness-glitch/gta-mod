@@ -2,25 +2,32 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Windows.Forms;
+
 using GTA;
 using GTA.Native;
 using GTA.Math;
-using GTA.UI;
 
 public class LSPatrolEnhancement : Script
 {
+    // =====================================================
+    // LSPATROL ENHANCEMENT
+    // Independent police intelligence and support system
+    // =====================================================
+
     private class OfficerRecord
     {
         public int Handle;
         public Ped Entity;
+
         public bool Armed;
         public bool InCombat;
         public bool Shooting;
+
         public int TargetHandle;
-        public string TargetClass = "NO IDENTIFIED TARGET";
-        public int IncidentId;
+        public string TargetClass;
+
         public DateTime LastSeen;
-        public DateTime LastThreatSeen;
+        public DateTime LastShot;
     }
 
     private class SharedIncident
@@ -28,12 +35,12 @@ public class LSPatrolEnhancement : Script
         public int Id;
         public int TargetHandle;
         public string TargetClass;
-        public int PrimaryOfficer;
+
         public HashSet<int> Officers = new HashSet<int>();
-        public string ThreatLevel;
-        public DateTime StartTime;
-        public DateTime LastThreatSeen;
+
         public int ShootingEvents;
+        public DateTime Created;
+        public DateTime LastActivity;
     }
 
     private readonly Dictionary<int, OfficerRecord> officers =
@@ -42,24 +49,16 @@ public class LSPatrolEnhancement : Script
     private readonly Dictionary<int, SharedIncident> incidents =
         new Dictionary<int, SharedIncident>();
 
-    private string logPath;
-    private DateTime nextOfficerScan = DateTime.MinValue;
-    private DateTime nextFastScan = DateTime.MinValue;
-    private DateTime nextReport = DateTime.MinValue;
-    private int nextIncidentId = 1;
-    private int shootingChecks;
-    private int shootingEvents;
+    private readonly string logFolder =
+        "scripts/LSPatrolEnhancement";
 
-    // Independent menu state. F10 and B are deliberately not used.
+    private readonly string logFile =
+        "scripts/LSPatrolEnhancement/intelligence.log";
+
     private readonly Keys menuKey = Keys.F9;
-    private bool menuOpen;
-    private bool previousMenuKey;
-    private bool previousUp;
-    private bool previousDown;
-    private bool previousEnter;
-    private bool previousBack;
-    private int menuSelection;
-    private DateTime nextMenuRefresh = DateTime.MinValue;
+
+    private bool menuOpen = false;
+    private int menuSelection = 0;
 
     private readonly string[] menuItems =
     {
@@ -74,410 +73,611 @@ public class LSPatrolEnhancement : Script
         "Close Menu"
     };
 
-    private const ulong COMBAT_TARGET_NATIVE = 0x32C27A11307B01CCUL;
-    private const float OFFICER_DISTANCE = 60f;
-    private const double INCIDENT_RELEASE = 8.0;
+    private DateTime lastOfficerScan = DateTime.MinValue;
+    private DateTime lastFastScan = DateTime.MinValue;
+    private DateTime lastReport = DateTime.MinValue;
+
+    private int nextIncidentId = 1;
+
+    private const float OFFICER_SCAN_DISTANCE = 60f;
+    private const int FAST_SCAN_INTERVAL = 150;
+    private const int OFFICER_SCAN_INTERVAL = 2500;
+    private const int REPORT_INTERVAL = 15000;
+
+    // =====================================================
+    // INITIALIZATION
+    // =====================================================
 
     public LSPatrolEnhancement()
     {
-        try
-        {
-            string baseDir = Path.GetDirectoryName(
-                typeof(LSPatrolEnhancement).Assembly.Location);
-
-            string folder = Path.Combine(baseDir, "LSPatrolEnhancement");
-            Directory.CreateDirectory(folder);
-            logPath = Path.Combine(folder, "intelligence.log");
-
-            WriteLog("LSPATROL ENHANCEMENT INITIALIZED");
-            WriteLog("PHASE 1 POLICE INTELLIGENCE ONLINE");
-            WriteLog("SHARED INCIDENT COORDINATION ONLINE");
-            WriteLog("INDEPENDENT MENU ONLINE | KEY: F9");
-            WriteLog("LSPATROL CONTROLS RESERVED | F10 / B");
-            WriteLog("PLAYER-ATTACK SUPPORT COMMAND DISABLED");
-            WriteLog("AUTOMATIC TRAFFIC-STOP PROTOTYPE DISABLED");
-        }
-        catch { }
+        Interval = 100;
 
         Tick += OnTick;
+        Aborted += OnAborted;
+
+        try
+        {
+            Directory.CreateDirectory(logFolder);
+        }
+        catch
+        {
+        }
+
+        Log("================================================");
+        Log("LSPATROL ENHANCEMENT INITIALIZED");
+        Log("PHASE 1 POLICE INTELLIGENCE ONLINE");
+        Log("SHARED INCIDENT COORDINATION ONLINE");
+        Log("RAPID GUNFIRE MONITOR ONLINE");
+        Log("INDEPENDENT ENHANCEMENT MENU ONLINE");
+        Log("LSPATROL DUTY AND CALLOUT SYSTEM PRESERVED");
+        Log("F9 MENU CONTROL READY");
+        Log("================================================");
+
+        GTA.UI.Screen.ShowSubtitle(
+            "LSPatrol Enhancement ~g~ONLINE~w~ | Press F9",
+            5000
+        );
     }
+
+    // =====================================================
+    // MAIN UPDATE
+    // =====================================================
 
     private void OnTick(object sender, EventArgs e)
     {
-        Ped player = Game.Player.Character;
-        if (player == null || !player.Exists())
-            return;
-
         HandleMenuInput();
-
-        DateTime now = DateTime.UtcNow;
-
-        if (now >= nextFastScan)
-        {
-            nextFastScan = now.AddMilliseconds(100);
-            FastShootingScan(player);
-        }
-
-        if (now >= nextOfficerScan)
-        {
-            nextOfficerScan = now.AddSeconds(3);
-            ScanOfficers(player);
-            MaintainIncidents();
-        }
-
-        if (now >= nextReport)
-        {
-            nextReport = now.AddSeconds(15);
-            WriteLog(
-                "SYSTEM STATISTICS | OFFICERS: " + officers.Count +
-                " | INCIDENTS: " + incidents.Count +
-                " | SHOOTING CHECKS: " + shootingChecks +
-                " | SHOOTING EVENTS: " + shootingEvents);
-            shootingChecks = 0;
-            shootingEvents = 0;
-        }
-
-        if (menuOpen && now >= nextMenuRefresh)
-        {
-            nextMenuRefresh = now.AddMilliseconds(150);
-            DrawMenu();
-        }
-    }
-
-    private void HandleMenuInput()
-    {
-        bool f9 = Game.IsKeyPressed(menuKey);
-        bool up = Game.IsKeyPressed(Keys.Up);
-        bool down = Game.IsKeyPressed(Keys.Down);
-        bool enter = Game.IsKeyPressed(Keys.Enter);
-        bool back = Game.IsKeyPressed(Keys.Back);
-
-        if (f9 && !previousMenuKey)
-        {
-            menuOpen = !menuOpen;
-            nextMenuRefresh = DateTime.MinValue;
-            WriteLog(menuOpen ? "ENHANCEMENT MENU OPENED" : "ENHANCEMENT MENU CLOSED");
-            if (menuOpen)
-                GTA.UI.Notification.PostTicker("~b~LSPATROL ENHANCEMENT~s~: Menu opened (F9)", true);
-        }
 
         if (menuOpen)
         {
-            if (up && !previousUp)
-                menuSelection = (menuSelection - 1 + menuItems.Length) % menuItems.Length;
+            DrawMenu();
+        }
 
-            if (down && !previousDown)
-                menuSelection = (menuSelection + 1) % menuItems.Length;
+        DateTime now = DateTime.Now;
 
-            if (enter && !previousEnter)
-                SelectMenuItem();
+        if ((now - lastFastScan).TotalMilliseconds >= FAST_SCAN_INTERVAL)
+        {
+            lastFastScan = now;
+            FastShootingScan();
+        }
 
-            if (back && !previousBack)
+        if ((now - lastOfficerScan).TotalMilliseconds >= OFFICER_SCAN_INTERVAL)
+        {
+            lastOfficerScan = now;
+
+            ScanOfficers();
+            MaintainIncidents();
+        }
+
+        if ((now - lastReport).TotalMilliseconds >= REPORT_INTERVAL)
+        {
+            lastReport = now;
+            WriteStatusReport();
+        }
+    }
+
+    // =====================================================
+    // MENU INPUT
+    // =====================================================
+
+    private bool keyWasPressed = false;
+
+    private void HandleMenuInput()
+    {
+        bool pressed = Game.IsKeyPressed(menuKey);
+
+        if (pressed && !keyWasPressed)
+        {
+            menuOpen = !menuOpen;
+
+            if (menuOpen)
             {
-                menuOpen = false;
-                WriteLog("ENHANCEMENT MENU CLOSED");
+                menuSelection = 0;
             }
         }
 
-        previousMenuKey = f9;
-        previousUp = up;
-        previousDown = down;
-        previousEnter = enter;
-        previousBack = back;
+        keyWasPressed = pressed;
+
+        if (!menuOpen)
+            return;
+
+        if (Game.IsKeyPressed(Keys.Up))
+        {
+            menuSelection--;
+
+            if (menuSelection < 0)
+                menuSelection = menuItems.Length - 1;
+
+            Wait(150);
+        }
+
+        if (Game.IsKeyPressed(Keys.Down))
+        {
+            menuSelection++;
+
+            if (menuSelection >= menuItems.Length)
+                menuSelection = 0;
+
+            Wait(150);
+        }
+
+        if (Game.IsKeyPressed(Keys.Enter))
+        {
+            ExecuteMenuSelection();
+            Wait(200);
+        }
+
+        if (Game.IsKeyPressed(Keys.Back))
+        {
+            menuOpen = false;
+            Wait(200);
+        }
     }
+
+    // =====================================================
+    // MENU DISPLAY
+    // =====================================================
 
     private void DrawMenu()
     {
-        string display = "~b~LSPATROL ENHANCEMENT~s~\n";
-        display += "~c~Independent menu | F9 to close~s~\n\n";
+        string display = "~b~LSPATROL ENHANCEMENT~w~\n";
+        display += "--------------------------\n";
 
         for (int i = 0; i < menuItems.Length; i++)
         {
-            display += (i == menuSelection ? "~y~> " : "~w~  ");
-            display += menuItems[i] + "~s~\n";
-        }
-
-        display += "\n~c~UP/DOWN: Navigate   ENTER: Select   BACKSPACE: Close~s~";
-        Screen.ShowSubtitle(display, 1);
-    }
-
-    private void SelectMenuItem()
-    {
-        string selected = menuItems[menuSelection];
-
-        if (selected == "Close Menu")
-        {
-            menuOpen = false;
-            WriteLog("ENHANCEMENT MENU CLOSED");
-            return;
-        }
-
-        // These are menu command placeholders in this foundation build.
-        // No units are spawned or commandeered until the command systems
-        // are implemented and tested independently.
-        WriteLog("MENU COMMAND SELECTED | " + selected + " | STATUS: NOT CONNECTED YET");
-
-        GTA.UI.Notification.PostTicker(
-            "~b~ENHANCEMENT~s~: " + selected + " selected. Service system not connected yet.",
-            true);
-    }
-
-    private void WriteLog(string message)
-    {
-        try
-        {
-            if (string.IsNullOrEmpty(logPath))
-                return;
-
-            File.AppendAllText(
-                logPath,
-                DateTime.Now.ToString("HH:mm:ss") + " | " +
-                message + Environment.NewLine);
-        }
-        catch { }
-    }
-
-    private void ScanOfficers(Ped player)
-    {
-        try
-        {
-            Ped[] nearby = World.GetNearbyPeds(player, OFFICER_DISTANCE);
-            HashSet<int> detected = new HashSet<int>();
-
-            foreach (Ped officer in nearby)
-            {
-                if (officer == null || !officer.Exists() ||
-                    officer.PedType != PedType.Cop)
-                    continue;
-
-                int handle = officer.Handle;
-                detected.Add(handle);
-
-                OfficerRecord record;
-                if (!officers.TryGetValue(handle, out record))
-                {
-                    record = new OfficerRecord();
-                    record.Handle = handle;
-                    record.Entity = officer;
-                    record.LastSeen = DateTime.UtcNow;
-                    record.LastThreatSeen = DateTime.MinValue;
-                    officers[handle] = record;
-                    WriteLog("NEW POLICE OFFICER TRACKED | ID: " + handle);
-                }
-
-                record.Entity = officer;
-                record.LastSeen = DateTime.UtcNow;
-                record.Armed = Function.Call<bool>(Hash.IS_PED_ARMED, handle, 7);
-                record.InCombat = Function.Call<bool>(Hash.IS_PED_IN_COMBAT, handle, 0);
-
-                UpdateCombatTarget(record, player);
-                UpdateOfficerIncident(record);
-            }
-
-            List<int> lost = new List<int>();
-            foreach (KeyValuePair<int, OfficerRecord> entry in officers)
-            {
-                if (!detected.Contains(entry.Key) &&
-                    (DateTime.UtcNow - entry.Value.LastSeen).TotalSeconds > 12)
-                    lost.Add(entry.Key);
-            }
-
-            foreach (int id in lost)
-            {
-                WriteLog("OFFICER TRACKING ENDED | ID: " + id);
-                officers.Remove(id);
-            }
-
-            WriteLog(
-                "POLICE INTELLIGENCE SUMMARY | TRACKED OFFICERS: " +
-                officers.Count + " | ACTIVE INCIDENTS: " + incidents.Count);
-        }
-        catch (Exception ex)
-        {
-            WriteLog("OFFICER SCAN ERROR: " + ex.Message);
-        }
-    }
-
-    private void UpdateCombatTarget(OfficerRecord record, Ped player)
-    {
-        if (!record.InCombat && !record.Shooting)
-        {
-            record.TargetHandle = 0;
-            record.TargetClass = "NO IDENTIFIED TARGET";
-            return;
-        }
-
-        try
-        {
-            int target = Function.Call<int>(
-                (Hash)COMBAT_TARGET_NATIVE, record.Handle, false);
-
-            if (target == 0 ||
-                !Function.Call<bool>(Hash.DOES_ENTITY_EXIST, target))
-                return;
-
-            record.TargetHandle = target;
-
-            if (target == player.Handle)
-                record.TargetClass = "PLAYER";
-            else if (Function.Call<bool>(Hash.IS_ENTITY_A_PED, target))
-            {
-                PedType type = Function.Call<PedType>(Hash.GET_PED_TYPE, target);
-                record.TargetClass = type == PedType.Cop
-                    ? "POLICE OFFICER" : "NON-POLICE PED";
-            }
-            else if (Function.Call<bool>(Hash.IS_ENTITY_A_VEHICLE, target))
-                record.TargetClass = "VEHICLE";
+            if (i == menuSelection)
+                display += "~y~> " + menuItems[i] + "~w~\n";
             else
-                record.TargetClass = "OTHER ENTITY";
+                display += "  " + menuItems[i] + "\n";
         }
-        catch (Exception ex)
+
+        display += "--------------------------\n";
+        display += "~c~UP/DOWN: Navigate | ENTER: Select | BACKSPACE: Close";
+
+        GTA.UI.Screen.ShowSubtitle(display, 1);
+    }
+
+    // =====================================================
+    // MENU ACTIONS
+    // =====================================================
+
+    private void ExecuteMenuSelection()
+    {
+        switch (menuSelection)
         {
-            WriteLog("COMBAT TARGET ERROR: " + ex.Message);
+            case 0:
+                RequestBackup();
+                break;
+
+            case 1:
+                PartnerManagement();
+                break;
+
+            case 2:
+                TacticalSupport();
+                break;
+
+            case 3:
+                RequestEMS();
+                break;
+
+            case 4:
+                RequestPrisonerTransport();
+                break;
+
+            case 5:
+                TrafficControl();
+                break;
+
+            case 6:
+                ShowIncidentManagement();
+                break;
+
+            case 7:
+                ReleaseRespondingUnits();
+                break;
+
+            case 8:
+                menuOpen = false;
+                break;
         }
     }
 
-    private void UpdateOfficerIncident(OfficerRecord record)
+    // =====================================================
+    // SUPPORT MENU ACTIONS
+    // =====================================================
+
+    private void RequestBackup()
     {
-        if (!record.InCombat && !record.Shooting)
-        {
-            ReleaseOfficerIfInactive(record);
+        Log("BACKUP REQUEST RECEIVED");
+        Notify("Backup request selected. Dispatch integration pending.");
+    }
+
+    private void PartnerManagement()
+    {
+        Log("PARTNER MANAGEMENT OPENED");
+        Notify("Partner management selected.");
+    }
+
+    private void TacticalSupport()
+    {
+        Log("TACTICAL SUPPORT REQUESTED");
+        Notify("Tactical support selected. Dispatch integration pending.");
+    }
+
+    private void RequestEMS()
+    {
+        Log("EMS REQUESTED");
+        Notify("EMS request selected. Dispatch integration pending.");
+    }
+
+    private void RequestPrisonerTransport()
+    {
+        Log("PRISONER TRANSPORT REQUESTED");
+        Notify("Prisoner transport selected. Custody integration pending.");
+    }
+
+    private void TrafficControl()
+    {
+        Log("TRAFFIC CONTROL REQUESTED");
+        Notify("Traffic control selected. Scene-control integration pending.");
+    }
+
+    private void ShowIncidentManagement()
+    {
+        Notify(
+            "Active incidents: " + incidents.Count +
+            " | Officers tracked: " + officers.Count
+        );
+    }
+
+    private void ReleaseRespondingUnits()
+    {
+        Log("RELEASE RESPONDING UNITS SELECTED");
+        Notify("Release command selected. Dispatch integration pending.");
+    }
+
+    // =====================================================
+    // PHASE 1: POLICE INTELLIGENCE
+    // =====================================================
+
+    private void ScanOfficers()
+    {
+        Ped player = Game.Player.Character;
+
+        if (player == null || !player.Exists())
             return;
+
+        Ped[] nearby = World.GetNearbyPeds(
+            player,
+            OFFICER_SCAN_DISTANCE
+        );
+
+        HashSet<int> detected = new HashSet<int>();
+
+        foreach (Ped ped in nearby)
+        {
+            if (ped == null || !ped.Exists())
+                continue;
+
+            if (ped.Handle == player.Handle)
+                continue;
+
+            if (ped.PedType != PedType.Cop)
+                continue;
+
+            int handle = ped.Handle;
+            detected.Add(handle);
+
+            OfficerRecord record;
+
+            if (!officers.TryGetValue(handle, out record))
+            {
+                record = new OfficerRecord();
+
+                record.Handle = handle;
+                record.Entity = ped;
+                record.LastSeen = DateTime.Now;
+
+                officers[handle] = record;
+
+                Log("OFFICER DETECTED: " + handle);
+            }
+
+            record.Entity = ped;
+            record.LastSeen = DateTime.Now;
+
+            UpdateOfficerIntelligence(record);
         }
 
-        record.LastThreatSeen = DateTime.UtcNow;
+        List<int> remove = new List<int>();
+
+        foreach (KeyValuePair<int, OfficerRecord> pair in officers)
+        {
+            if (!detected.Contains(pair.Key))
+            {
+                if ((DateTime.Now - pair.Value.LastSeen).TotalSeconds > 20)
+                    remove.Add(pair.Key);
+            }
+        }
+
+        foreach (int handle in remove)
+        {
+            officers.Remove(handle);
+        }
+    }
+
+    // =====================================================
+    // OFFICER INTELLIGENCE
+    // =====================================================
+
+    private void UpdateOfficerIntelligence(OfficerRecord record)
+    {
+        Ped ped = record.Entity;
+
+        if (ped == null || !ped.Exists())
+            return;
+
+        record.Armed = Function.Call<bool>(
+            Hash.IS_PED_ARMED,
+            ped.Handle,
+            7
+        );
+
+        record.InCombat = Function.Call<bool>(
+            Hash.IS_PED_IN_COMBAT,
+            ped.Handle,
+            0
+        );
+
+        record.Shooting = Function.Call<bool>(
+            Hash.IS_PED_SHOOTING,
+            ped.Handle
+        );
+
+        int target = Function.Call<int>(
+            (Hash)0x32C27A11307B01CC,
+            ped.Handle
+        );
+
+        record.TargetHandle = target;
+        record.TargetClass = ClassifyTarget(target);
+
+        if (record.InCombat && target != 0)
+        {
+            RegisterIncident(record, target);
+        }
+    }
+
+    // =====================================================
+    // TARGET CLASSIFICATION
+    // =====================================================
+
+    private string ClassifyTarget(int handle)
+    {
+        if (handle == 0)
+            return "UNKNOWN";
+
+        if (!Function.Call<bool>(
+            Hash.DOES_ENTITY_EXIST,
+            handle))
+            return "UNKNOWN";
+
+        if (Function.Call<bool>(
+            Hash.IS_ENTITY_A_PED,
+            handle))
+        {
+            int type = Function.Call<int>(
+                Hash.GET_PED_TYPE,
+                handle
+            );
+
+            if (type == 4)
+                return "POLICE OFFICER";
+
+            return "PED";
+        }
+
+        if (Function.Call<bool>(
+            Hash.IS_ENTITY_A_VEHICLE,
+            handle))
+        {
+            return "VEHICLE";
+        }
+
+        return "OTHER ENTITY";
+    }
+
+    // =====================================================
+    // SHARED INCIDENT COORDINATION
+    // =====================================================
+
+    private void RegisterIncident(
+        OfficerRecord officer,
+        int targetHandle)
+    {
         SharedIncident incident = null;
 
-        if (record.TargetHandle != 0)
+        foreach (SharedIncident existing in incidents.Values)
         {
-            foreach (SharedIncident existing in incidents.Values)
+            if (existing.TargetHandle == targetHandle)
             {
-                if (existing.TargetHandle == record.TargetHandle)
-                {
-                    incident = existing;
-                    break;
-                }
+                incident = existing;
+                break;
             }
         }
-
-        if (incident == null && record.IncidentId != 0)
-            incidents.TryGetValue(record.IncidentId, out incident);
 
         if (incident == null)
         {
             incident = new SharedIncident();
+
             incident.Id = nextIncidentId++;
-            incident.TargetHandle = record.TargetHandle;
-            incident.TargetClass = record.TargetClass;
-            incident.PrimaryOfficer = record.Handle;
-            incident.ThreatLevel = "NORMAL";
-            incident.StartTime = DateTime.UtcNow;
-            incident.LastThreatSeen = DateTime.UtcNow;
+            incident.TargetHandle = targetHandle;
+            incident.TargetClass = officer.TargetClass;
+            incident.Created = DateTime.Now;
+            incident.LastActivity = DateTime.Now;
+
             incidents[incident.Id] = incident;
 
-            WriteLog("SHARED INCIDENT CREATED | ID: " + incident.Id +
-                " | PRIMARY OFFICER: " + record.Handle);
+            Log(
+                "NEW SHARED INCIDENT #" +
+                incident.Id +
+                " TARGET: " +
+                incident.TargetClass
+            );
         }
 
-        incident.Officers.Add(record.Handle);
-        incident.LastThreatSeen = DateTime.UtcNow;
-
-        if (record.TargetHandle != 0)
-        {
-            incident.TargetHandle = record.TargetHandle;
-            incident.TargetClass = record.TargetClass;
-        }
-
-        record.IncidentId = incident.Id;
-        incident.ThreatLevel = record.Shooting ? "CRITICAL" :
-            record.TargetClass == "PLAYER" ? "HIGH" : "CAUTION";
-
-        WriteLog("INCIDENT UPDATED | INCIDENT: " + incident.Id +
-            " | OFFICER: " + record.Handle +
-            " | TARGET: " + record.TargetClass +
-            " | THREAT: " + incident.ThreatLevel);
-    }
-
-    private void ReleaseOfficerIfInactive(OfficerRecord record)
-    {
-        if (record.IncidentId == 0 ||
-            (DateTime.UtcNow - record.LastThreatSeen).TotalSeconds < INCIDENT_RELEASE)
-            return;
-
-        SharedIncident incident;
-        if (incidents.TryGetValue(record.IncidentId, out incident))
-        {
-            incident.Officers.Remove(record.Handle);
-            WriteLog("OFFICER RELEASED FROM INCIDENT | INCIDENT: " +
-                incident.Id + " | OFFICER: " + record.Handle);
-
-            if (incident.Officers.Count == 0)
-            {
-                incidents.Remove(incident.Id);
-                WriteLog("INCIDENT RESOLVED | ID: " + incident.Id);
-            }
-        }
-
-        record.IncidentId = 0;
+        incident.Officers.Add(officer.Handle);
+        incident.LastActivity = DateTime.Now;
     }
 
     private void MaintainIncidents()
     {
-        List<int> remove = new List<int>();
+        List<int> expired = new List<int>();
 
-        foreach (SharedIncident incident in incidents.Values)
+        foreach (KeyValuePair<int, SharedIncident> pair in incidents)
         {
-            if (incident.Officers.Count == 0 &&
-                (DateTime.UtcNow - incident.LastThreatSeen).TotalSeconds > INCIDENT_RELEASE)
-                remove.Add(incident.Id);
+            SharedIncident incident = pair.Value;
+
+            if ((DateTime.Now - incident.LastActivity).TotalSeconds > 30)
+            {
+                expired.Add(pair.Key);
+            }
         }
 
-        foreach (int id in remove)
+        foreach (int id in expired)
         {
             incidents.Remove(id);
-            WriteLog("SHARED INCIDENT CLOSED | ID: " + id);
+            Log("INCIDENT #" + id + " CLOSED");
         }
     }
 
-    private void FastShootingScan(Ped player)
+    // =====================================================
+    // RAPID GUNFIRE MONITOR
+    // =====================================================
+
+    private void FastShootingScan()
     {
         foreach (OfficerRecord record in officers.Values)
         {
-            try
+            Ped ped = record.Entity;
+
+            if (ped == null || !ped.Exists())
+                continue;
+
+            bool shooting = Function.Call<bool>(
+                Hash.IS_PED_SHOOTING,
+                ped.Handle
+            );
+
+            if (shooting && !record.Shooting)
             {
-                if (record.Entity == null || !record.Entity.Exists() ||
-                    record.Entity.Handle != record.Handle)
-                    continue;
+                record.LastShot = DateTime.Now;
 
-                shootingChecks++;
-                bool shooting = Function.Call<bool>(
-                    Hash.IS_PED_SHOOTING, record.Handle);
+                SharedIncident incident = FindIncidentByOfficer(
+                    record.Handle
+                );
 
-                if (shooting && !record.Shooting)
+                if (incident != null)
                 {
-                    shootingEvents++;
-                    record.LastThreatSeen = DateTime.UtcNow;
-
-                    SharedIncident incident;
-                    if (record.IncidentId != 0 &&
-                        incidents.TryGetValue(record.IncidentId, out incident))
-                    {
-                        incident.ShootingEvents++;
-                        incident.LastThreatSeen = DateTime.UtcNow;
-                        incident.ThreatLevel = "CRITICAL";
-                    }
-
-                    WriteLog("RAPID GUNFIRE DETECTED | OFFICER: " + record.Handle);
+                    incident.ShootingEvents++;
+                    incident.LastActivity = DateTime.Now;
                 }
 
-                record.Shooting = shooting;
-                if (shooting)
-                    UpdateCombatTarget(record, player);
+                Log("OFFICER GUNFIRE DETECTED: " + record.Handle);
             }
-            catch (Exception ex)
-            {
-                WriteLog("RAPID SHOOTING SCAN ERROR: " + ex.Message);
-            }
+
+            record.Shooting = shooting;
         }
+    }
+
+    private SharedIncident FindIncidentByOfficer(int handle)
+    {
+        foreach (SharedIncident incident in incidents.Values)
+        {
+            if (incident.Officers.Contains(handle))
+                return incident;
+        }
+
+        return null;
+    }
+
+    // =====================================================
+    // STATUS REPORT
+    // =====================================================
+
+    private void WriteStatusReport()
+    {
+        int armed = 0;
+        int combat = 0;
+        int shooting = 0;
+
+        foreach (OfficerRecord record in officers.Values)
+        {
+            if (record.Armed)
+                armed++;
+
+            if (record.InCombat)
+                combat++;
+
+            if (record.Shooting)
+                shooting++;
+        }
+
+        Log(
+            "STATUS | OFFICERS: " + officers.Count +
+            " | ARMED: " + armed +
+            " | COMBAT: " + combat +
+            " | SHOOTING: " + shooting +
+            " | INCIDENTS: " + incidents.Count
+        );
+    }
+
+    // =====================================================
+    // NOTIFICATIONS
+    // =====================================================
+
+    private void Notify(string message)
+    {
+        GTA.UI.Screen.ShowSubtitle(
+            "~b~LSPATROL ENHANCEMENT~w~\n" + message,
+            3500
+        );
+
+        Log(message);
+    }
+
+    // =====================================================
+    // LOGGING
+    // =====================================================
+
+    private void Log(string message)
+    {
+        try
+        {
+            string line =
+                DateTime.Now.ToString("HH:mm:ss") +
+                " | " +
+                message;
+
+            File.AppendAllText(
+                logFile,
+                line + Environment.NewLine
+            );
+        }
+        catch
+        {
+        }
+    }
+
+    // =====================================================
+    // CLEANUP
+    // =====================================================
+
+    private void OnAborted(object sender, EventArgs e)
+    {
+        Log("LSPATROL ENHANCEMENT SHUTDOWN");
+
+        officers.Clear();
+        incidents.Clear();
     }
 }
