@@ -5,26 +5,38 @@ using GTA.Native;
 
 public class LSPatrolHudBridge : Script
 {
-    [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    private static extern IntPtr FindWindowA(string lpClassName, string lpWindowName);
 
-    private const uint KEYEVENTF_KEYUP = 0x0002;
-    private const byte VK_BACK = 0x08;
-    private const byte VK_RETURN = 0x0D;
-    private const byte VK_LEFT = 0x25;
-    private const byte VK_UP = 0x26;
-    private const byte VK_RIGHT = 0x27;
-    private const byte VK_DOWN = 0x28;
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageA(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    private const uint WM_KEYDOWN = 0x0100;
+    private const uint WM_KEYUP = 0x0101;
+    private const int VK_BACK = 0x08;
+    private const int VK_RETURN = 0x0D;
+    private const int VK_LEFT = 0x25;
+    private const int VK_UP = 0x26;
+    private const int VK_RIGHT = 0x27;
+    private const int VK_DOWN = 0x28;
 
     public LSPatrolHudBridge()
     {
         Tick += OnTick;
     }
 
-    private void SendKey(byte vk)
+    private void SendKey(int vk)
     {
-        keybd_event(vk, 0, 0, UIntPtr.Zero);
-        keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        try
+        {
+            IntPtr hwnd = FindWindowA("grcWindow", null);
+            if (hwnd != IntPtr.Zero)
+            {
+                PostMessageA(hwnd, WM_KEYDOWN, (IntPtr)vk, IntPtr.Zero);
+                PostMessageA(hwnd, WM_KEYUP, (IntPtr)vk, IntPtr.Zero);
+            }
+        }
+        catch { }
     }
 
     private void OnTick(object sender, EventArgs e)
