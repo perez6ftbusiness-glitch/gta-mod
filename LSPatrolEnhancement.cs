@@ -107,6 +107,23 @@ public class LSPatrolEnhancement : Script
     private const double INCIDENT_RELEASE = 8.0;
     private const double COMMAND_COOLDOWN = 5.0;
 
+    // GTA police vehicle model names.
+    private static readonly string[] PoliceVehicleModels =
+    {
+        "police",
+        "police2",
+        "police3",
+        "police4",
+        "policeb",
+        "policeold1",
+        "policeold2",
+        "sheriff",
+        "sheriff2",
+        "fbi",
+        "fbi2",
+        "riot"
+    };
+
     // ==========================================
     // INITIALIZATION
     // ==========================================
@@ -149,9 +166,6 @@ public class LSPatrolEnhancement : Script
 
     private void OnTick(object sender, EventArgs e)
     {
-        if (Game.IsLoading)
-            return;
-
         Ped player = Game.Player.Character;
 
         if (player == null || !player.Exists())
@@ -288,12 +302,6 @@ public class LSPatrolEnhancement : Script
                     Hash.IS_PED_IN_COMBAT,
                     handle,
                     0);
-
-                bool shooting = Function.Call<bool>(
-                    Hash.IS_PED_SHOOTING,
-                    handle);
-
-                record.Shooting = shooting;
 
                 UpdateCombatTarget(record, player);
                 UpdateOfficerIncident(record);
@@ -565,6 +573,11 @@ public class LSPatrolEnhancement : Script
 
     private void FastShootingScan()
     {
+        Ped player = Game.Player.Character;
+
+        if (player == null || !player.Exists())
+            return;
+
         foreach (OfficerRecord record in officers.Values)
         {
             try
@@ -586,16 +599,38 @@ public class LSPatrolEnhancement : Script
                 {
                     shootingEvents++;
 
+                    record.LastThreatSeen = DateTime.UtcNow;
+
+                    SharedIncident incident;
+
+                    if (record.IncidentId != 0 &&
+                        incidents.TryGetValue(
+                            record.IncidentId,
+                            out incident))
+                    {
+                        incident.ShootingEvents++;
+                        incident.LastThreatSeen = DateTime.UtcNow;
+                        incident.ThreatLevel = "CRITICAL";
+                    }
+
                     WriteLog(
                         "RAPID GUNFIRE DETECTED" +
                         " | OFFICER: " + record.Handle);
-
-                    record.LastThreatSeen = DateTime.UtcNow;
                 }
 
                 record.Shooting = shooting;
+
+                if (shooting)
+                {
+                    UpdateCombatTarget(record, player);
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                WriteLog(
+                    "RAPID SHOOTING SCAN ERROR: " +
+                    ex.Message);
+            }
         }
     }
 
@@ -750,6 +785,8 @@ public class LSPatrolEnhancement : Script
                 player.Handle,
                 officer.Handle,
                 "PLAYER");
+
+            break;
         }
     }
 
@@ -795,10 +832,6 @@ public class LSPatrolEnhancement : Script
             if (nearbyOfficer == null)
                 continue;
 
-            // Avoid randomly stopping every NPC.
-            // Select only vehicles showing suspicious
-            // driving behaviour.
-
             if (!IsSuspiciousDriving(vehicle, driver))
                 continue;
 
@@ -832,21 +865,67 @@ public class LSPatrolEnhancement : Script
         }
     }
 
+    // ==========================================
+    // POLICE VEHICLE IDENTIFICATION
+    // ==========================================
+
+    private uint CalculateModelHash(string modelName)
+    {
+        uint hash = 0;
+
+        string name = modelName.ToLowerInvariant();
+
+        unchecked
+        {
+            foreach (char character in name)
+            {
+                hash += (byte)character;
+                hash += hash << 10;
+                hash ^= hash >> 6;
+            }
+
+            hash += hash << 3;
+            hash ^= hash >> 11;
+            hash += hash << 15;
+        }
+
+        return hash;
+    }
+
     private bool IsPoliceVehicle(Vehicle vehicle)
     {
         try
         {
-            int model = vehicle.Model.Hash;
+            if (vehicle == null || !vehicle.Exists())
+                return false;
 
-            return Function.Call<bool>(
-                Hash.IS_THIS_MODEL_A_POLICE_VEHICLE,
-                model);
+            uint modelHash =
+                unchecked((uint)vehicle.Model.Hash);
+
+            foreach (string modelName in PoliceVehicleModels)
+            {
+                uint policeHash =
+                    CalculateModelHash(modelName);
+
+                if (modelHash == policeHash)
+                    return true;
+            }
+
+            return false;
         }
-        catch
+        catch (Exception ex)
         {
+            WriteLog(
+                "POLICE VEHICLE IDENTIFICATION ERROR: " +
+                ex.Message);
+
             return false;
         }
     }
+
+    // ==========================================
+    // NEARBY OFFICER SEARCH
+    // ==========================================
 
     private OfficerRecord FindNearbyPoliceOfficer(
         Vector3 position,
