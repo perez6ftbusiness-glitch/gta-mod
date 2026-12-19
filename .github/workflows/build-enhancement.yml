@@ -8,24 +8,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Build Both DLLs
+      - name: Compile LSPatrolEnhancement
         run: |
-          cat << 'EOF' > LSPatrolHudBridge.csproj
+          cat << 'EOF' > LSPatrolEnhancement.csproj
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
               <TargetFramework>net48</TargetFramework>
-              <AssemblyName>LSPatrolHudBridge</AssemblyName>
+              <AssemblyName>LSPatrolEnhancement</AssemblyName>
               <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
             </PropertyGroup>
             <ItemGroup>
-              <Compile Include="LSPatrolHudBridge.cs" />
+              <Compile Include="LSPatrolEnhancement.cs" />
               <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
               <Reference Include="ScriptHookVDotNet3"><HintPath>ScriptHookVDotNet3.dll</HintPath></Reference>
             </ItemGroup>
           </Project>
           EOF
-          dotnet build LSPatrolHudBridge.csproj -c Release
+          dotnet build LSPatrolEnhancement.csproj -c Release
       - uses: actions/upload-artifact@v4
         with:
-          name: LSPatrolHudBridge
-          path: bin/Release/net48/LSPatrolHudBridge.dll
+          name: LSPatrolEnhancement
+          path: bin/Release/net48/LSPatrolEnhancement.dll
