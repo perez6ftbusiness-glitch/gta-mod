@@ -1,0 +1,38 @@
+name: Build LSPatrolHudBridge
+on:
+  push:
+    paths:
+      - 'LSPatrolHudBridge.cs'
+      - '.github/workflows/build-bridge.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile Bridge DLL
+        run: |
+          cat << 'EOF' > LSPatrolHudBridge.csproj
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net48</TargetFramework>
+              <AssemblyName>LSPatrolHudBridge</AssemblyName>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="LSPatrolHudBridge.cs" />
+              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+              <Reference Include="ScriptHookVDotNet3">
+                <HintPath>ScriptHookVDotNet3.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet build LSPatrolHudBridge.csproj -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LSPatrolHudBridge
+          path: bin/Release/net48/LSPatrolHudBridge.dll
