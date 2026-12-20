@@ -24,7 +24,7 @@ public class LSPatrolEnhancement : Script
             string logDir = Path.Combine(baseDir, "LSPatrolEnhancement");
             Directory.CreateDirectory(logDir);
             File.AppendAllText(Path.Combine(logDir, "startup.log"),
-                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v4.1 Traffic, Patrol & Transport Fix\n");
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v4.2 Armor, No-Drop & Code 4 Fix\n");
         }
         catch { }
 
@@ -71,7 +71,7 @@ public class LSPatrolEnhancement : Script
         {
             announced = true;
             Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            GTA.UI.Notification.PostTicker("~b~[LSPatrol v4.1]~s~ Traffic, Patrol & Transport Fix (~g~Active~s~)", true);
+            GTA.UI.Notification.PostTicker("~b~[LSPatrol v4.2]~s~ Armor, No-Drop & Code 4 Fix (~g~Active~s~)", true);
         }
 
         if (!me.IsInVehicle())
@@ -110,7 +110,7 @@ public class LSPatrolEnhancement : Script
             if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 174) && Function.Call< bool >(Hash.IS_CONTROL_PRESSED, 0, 25))
             {
                 code4Mode = true;
-                GTA.UI.Notification.PostTicker("~g~[Dispatch] Code 4:~s~ All backup & EMS units clearing scene.", true);
+                GTA.UI.Notification.PostTicker("~g~[Dispatch] Code 4:~s~ All backup & EMS units returning to patrol.", true);
             }
         }
 
@@ -163,6 +163,7 @@ public class LSPatrolEnhancement : Script
                     aiState[v.Handle] = 0;
                     v.IsSirenActive = false;
                     drv.BlockPermanentEvents = false;
+                    drv.Task.ClearAll();
                     drv.Task.CruiseWithVehicle(v, 16f, DrivingStyle.Normal);
                     continue;
                 }
@@ -205,8 +206,6 @@ public class LSPatrolEnhancement : Script
             }
         }
 
-        if (code4Mode) code4Mode = false;
-
         foreach (Ped p in peds)
         {
             if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
@@ -214,6 +213,16 @@ public class LSPatrolEnhancement : Script
             int st = aiState.ContainsKey(h) ? (int)aiState[h] : 0;
             int pType = Function.Call< int >(Hash.GET_PED_TYPE, h);
             uint w = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, h);
+
+            if (code4Mode && (st == 5 || st == 6))
+            {
+                aiState[h] = 0;
+                p.BlockPermanentEvents = false;
+                p.Task.ClearAll();
+                if (p.LastVehicle != null && p.LastVehicle.Exists())
+                    p.Task.EnterVehicle(p.LastVehicle, VehicleSeat.Any);
+                continue;
+            }
 
             if (st == 5)
             {
@@ -232,19 +241,26 @@ public class LSPatrolEnhancement : Script
                 Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, h, 0, true);
                 Function.Call(Hash.SET_PED_COMBAT_MOVEMENT, h, 2);
 
-                if (IsSwat(p))
+                if (st != 7)
                 {
-                    Function.Call(Hash.SET_PED_ACCURACY, h, 65);
-                    Function.Call(Hash.SET_PED_SUFFERS_CRITICAL_HITS, h, false);
-                    if (!IsGun(w)) Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x83BF0278, 240, false, true);
-                }
-                else if (!gunThreat && !p.IsInVehicle())
-                {
-                    if (w != 0x3656C8C1 && w != 0xA2719263)
+                    aiState[h] = 7;
+                    p.Armor = 100;
+                    if (IsSwat(p))
                     {
-                        Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, h, true);
-                        Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x3656C8C1, 100, false, true);
+                        Function.Call(Hash.SET_PED_ACCURACY, h, 65);
+                        Function.Call(Hash.SET_PED_SUFFERS_CRITICAL_HITS, h, false);
+                        if (!IsGun(w)) Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x83BF0278, 240, false, true);
                     }
+                    else
+                    {
+                        Function.Call(Hash.SET_PED_ACCURACY, h, 45);
+                        if (!gunThreat && !p.IsInVehicle())
+                            Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x3656C8C1, 100, false, true);
+                    }
+                }
+                else if (gunThreat && !IsGun(w))
+                {
+                    Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x5EF9FEC4, 120, false, true);
                 }
                 continue;
             }
@@ -294,5 +310,7 @@ public class LSPatrolEnhancement : Script
                 Function.Call(Hash.SET_PED_FLEE_ATTRIBUTES, h, 0, false);
             }
         }
+
+        if (code4Mode) code4Mode = false;
     }
 }
