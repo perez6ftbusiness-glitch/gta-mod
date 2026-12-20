@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -9,6 +10,9 @@ using LemonUI.Menus;
 
 public class LSPatrolEnhancement : Script
 {
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
     private ObjectPool pool = new ObjectPool();
     private NativeMenu mainMenu = new NativeMenu("LSPD CAD", "DEPARTMENT & PATROL");
     private NativeMenu deptMenu = new NativeMenu("DEPARTMENTS", "SELECT AGENCY");
@@ -16,9 +20,9 @@ public class LSPatrolEnhancement : Script
     private NativeMenu pedMenu = new NativeMenu("STOP THE PED", "SUSPECT INTERACTION");
     private NativeMenu askMenu = new NativeMenu("QUESTION SUSPECT", "FIELD INTERVIEW");
 
-    private bool onDuty = false, holstered = true, torchOn = false, isCuffed = false;
+    private bool onDuty = false, holstered = true, torchOn = false, isCuffed = false, f10WasDown = false, sirenMuted = true;
     private string agency = "LSPD", callsign = "1-ADAM-12", status = "10-7 OFF DUTY";
-    private int shiftXP = 0, tapTimer = 0, tapCount = 0;
+    private int shiftXP = 0, tapTimer = 0, tapCount = 0, hornHoldTime = 0;
     private uint dutyPistol = 0x5EF9FEC4;
     private Vehicle cruiser = null, pulledCar = null;
     private Ped targetPed = null;
@@ -40,6 +44,8 @@ public class LSPatrolEnhancement : Script
 
     private void RadioDispatch(string title, string msg, string reportName)
     {
+        Function.Call(Hash.SET_AUDIO_FLAG, "AllowPoliceScannerWhenPlayerHasNoWantedLevel", true);
+        Function.Call(Hash.SET_AUDIO_FLAG, "OnlyAllowScriptTriggerPoliceScanner", false);
         Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Start_Squelch", "CB_RADIO_SFX", true);
         if (!string.IsNullOrEmpty(reportName))
             Function.Call(Hash.PLAY_POLICE_REPORT, reportName, 0.0f);
@@ -65,9 +71,13 @@ public class LSPatrolEnhancement : Script
         itemDuty.Activated += (s, e) => ToggleDuty();
         mainMenu.Add(itemDuty);
 
-        var itemStop = new NativeItem("Initiate / End Traffic Stop", "Pull over vehicle ahead or release stopped car.");
+        var itemStop = new NativeItem("Initiate / End Traffic Stop", "Or hold Horn (E) behind any car to pull them over.");
         itemStop.Activated += (s, e) => HandleTrafficStop();
         mainMenu.Add(itemStop);
+
+        var itemSiren = new NativeItem("Toggle Siren Tone (Code 2 Lights / Code 3 Siren)", "Mute or unmute siren while keeping emergency lights on.");
+        itemSiren.Activated += (s, e) => ToggleSirenTone();
+        mainMenu.Add(itemSiren);
 
         mainMenu.AddSubMenu(pedMenu);
         mainMenu.AddSubMenu(deptMenu);
@@ -136,6 +146,16 @@ public class LSPatrolEnhancement : Script
         AddCruiser("SWAT Riot BearCat", VehicleHash.Riot);
     }
 
+    private void ToggleSirenTone()
+    {
+        Ped me = Game.Player.Character;
+        Vehicle v = me.IsInVehicle() ? me.CurrentVehicle : cruiser;
+        if (v == null || !v.Exists()) return;
+        sirenMuted = !sirenMuted;
+        v.IsSirenActive = true;
+        Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, v.Handle, sirenMuted);
+        Notification.PostTicker(sirenMuted ? "~b~[Siren]~s~ Code 2: ~y~Lights Only (Siren Muted)~s~" : "~b~[Siren]~s~ Code 3: ~r~Lights + Siren Active~s~", true);
+    }
     private void AddQuestion(string label, string topic)
     {
         var item = new NativeItem(label, "Dynamic scenario-based interview with ped voice.");
@@ -146,42 +166,29 @@ public class LSPatrolEnhancement : Script
             targetPed = p;
             int roll = rng.Next(3);
             if (topic == "DEST")
-            {
-                if (pulledCar != null && pulledCar.Exists())
-                    PedSpeak(p, roll == 0 ? "GENERIC_HI" : "APOLOGY_NO_TROUBLE",
-                        roll == 0 ? "Just heading home from work over in Vinewood, officer." :
-                        roll == 1 ? "Picking up my cousin from Pillbox Hill, I didn't realize I was speeding." :
-                                    "Look, I'm late for my shift at the docks, can we make this quick?");
-                else
-                    PedSpeak(p, "GENERIC_WHATEVER",
-                        roll == 0 ? "Just out getting some fresh air, I live two blocks away." :
-                        roll == 1 ? "Waiting on a ride, I'm not bothering anybody." :
-                                    "Mindin' my own business, officer—is there a problem?");
-            }
+                PedSpeak(p, roll == 0 ? "GENERIC_HI" : "APOLOGY_NO_TROUBLE",
+                    roll == 0 ? "Just heading home from work over in Vinewood, officer." :
+                    roll == 1 ? "Picking up my cousin from Pillbox Hill, I didn't realize I was speeding." :
+                                "Look, I'm late for my shift at the docks, can we make this quick?");
             else if (topic == "BEHAVIOR")
-            {
                 PedSpeak(p, roll == 2 ? "GENERIC_CURSE_MED" : "APOLOGY_NO_TROUBLE",
                     roll == 0 ? "My bad officer, my phone fell under the seat and I swerved." :
                     roll == 1 ? "Sorry about that, the brakes on this thing are acting up." :
                                 "Man, everybody drives crazy in Los Santos, why single me out?");
-            }
             else if (topic == "SUBSTANCE")
-            {
                 PedSpeak(p, roll == 0 ? "APOLOGY_NO_TROUBLE" : "GENERIC_CURSE_MED",
                     roll == 0 ? "Not a drop today, officer—I'm completely sober." :
                     roll == 1 ? "Okay look... I had one beer with dinner two hours ago." :
                                 "I don't touch that stuff, you can check my eyes!");
-            }
             else
-            {
                 PedSpeak(p, roll == 2 ? "GENERIC_CURSE_MED" : "GENERIC_THANKS",
                     roll == 0 ? "Nothing illegal at all, you can look if you want." :
                     roll == 1 ? "Just my tools and groceries in the trunk, nothing crazy." :
                                 "I know my rights, officer—I don't consent to anything!");
-            }
         };
         askMenu.Add(item);
     }
+
     private Ped GetClosestSubject()
     {
         Ped me = Game.Player.Character;
@@ -191,8 +198,7 @@ public class LSPatrolEnhancement : Script
         foreach (Ped p in World.GetNearbyPeds(me, 7f))
         {
             if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
-            int t = Function.Call< int >(Hash.GET_PED_TYPE, p.Handle);
-            if (t == 6) continue;
+            if (Function.Call< int >(Hash.GET_PED_TYPE, p.Handle) == 6) continue;
             float d = p.Position.DistanceTo(me.Position);
             if (d < bestDist) { bestDist = d; best = p; }
         }
@@ -212,7 +218,7 @@ public class LSPatrolEnhancement : Script
                      (r == 1) ? "~y~SUSPENDED LICENSE | CITATION ELIGIBLE~s~" :
                      (r == 2) ? "~r~ACTIVE ARREST WARRANT (211 BURGLARY)~s~" :
                                 "~r~ACTIVE WARRANT (NARCOTICS POSSESSION)~s~";
-        RadioDispatch("CAD RECORDS", "Plate [" + plate + "] -> " + rec, "SCRIPTED_SCANNER_REPORT_A_01");
+        RadioDispatch("CAD RECORDS", "Plate [" + plate + "] -> " + rec, "CRIMES_SUSPECT_ON_THE_RUN_01");
         shiftXP += 5;
     }
 
@@ -246,13 +252,8 @@ public class LSPatrolEnhancement : Script
             PedSpeak(p, "GENERIC_CURSE_MED", "Watch the wrists! Alright, I'm not resisting!");
             shiftXP += 10;
         }
-        else
-        {
-            p.Task.ClearAll();
-            p.BlockPermanentEvents = false;
-        }
+        else { p.Task.ClearAll(); p.BlockPermanentEvents = false; }
     }
-
     private void HandleTrafficStop()
     {
         Ped me = Game.Player.Character;
@@ -269,8 +270,8 @@ public class LSPatrolEnhancement : Script
             return;
         }
         Vehicle best = null;
-        float bestDist = 28f;
-        foreach (Vehicle v in World.GetNearbyVehicles(me, 28f))
+        float bestDist = 30f;
+        foreach (Vehicle v in World.GetNearbyVehicles(me, 30f))
         {
             if (v == null || !v.Exists() || v == cruiser || v.Driver == null || !v.Driver.Exists()) continue;
             float d = v.Position.DistanceTo(me.Position);
@@ -281,13 +282,19 @@ public class LSPatrolEnhancement : Script
             pulledCar = best;
             targetPed = best.Driver;
             status = "10-11 TRAFFIC STOP";
-            if (me.IsInVehicle()) me.CurrentVehicle.IsSirenActive = true;
+            if (me.IsInVehicle())
+            {
+                me.CurrentVehicle.IsSirenActive = true;
+                sirenMuted = true;
+                Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, me.CurrentVehicle.Handle, true);
+            }
             best.Driver.BlockPermanentEvents = true;
-            Vector3 curb = best.GetOffsetPosition(new Vector3(2.2f, 12f, 0f));
-            Function.Call(Hash.TASK_VEHICLE_PARK, best.Driver.Handle, best.Handle, curb.X, curb.Y, curb.Z, best.Heading, 1, 12f, true);
-            RadioDispatch("10-11 STOP", "Initiating traffic stop on plate [" + best.Mods.LicensePlate + "].", "");
+            Vector3 curb = best.GetOffsetPosition(new Vector3(4.2f, 15f, 0f));
+            Function.Call(Hash.TASK_VEHICLE_PARK, best.Driver.Handle, best.Handle, curb.X, curb.Y, curb.Z, best.Heading, 0, 14f, true);
+            RadioDispatch("10-11 STOP", "Pulling over plate [" + best.Mods.LicensePlate + "] to right curb.", "CRIMES_TRAFFIC_STOP_01");
         }
     }
+
     private void AddDept(string label, string code, string unit, PedHash model)
     {
         var item = new NativeItem(label, "Switch agency, uniform, and CAD callsign.");
@@ -341,7 +348,7 @@ public class LSPatrolEnhancement : Script
         {
             status = "10-8 ON PATROL"; Game.MaxWantedLevel = 0; Game.Player.WantedLevel = 0;
             EquipGear();
-            RadioDispatch("DISPATCH", callsign + " showing 10-41 and 10-8. Have a safe shift.", "SCRIPTED_SCANNER_REPORT_A_01");
+            RadioDispatch("DISPATCH", callsign + " showing 10-41 and 10-8. Have a safe shift.", "DIVERTING_ALL_UNITS_01");
         }
         else
         {
@@ -357,14 +364,9 @@ public class LSPatrolEnhancement : Script
         Ped me = Game.Player.Character;
         if (me == null || !me.Exists()) return;
 
-        if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 44))
-            mainMenu.Visible = !mainMenu.Visible;
-
-        if (pool.AreAnyVisible)
-        {
-            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 244, true);
-            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 44, true);
-        }
+        bool f10Down = (GetAsyncKeyState(0x79) & 0x8000) != 0;
+        if (f10Down && !f10WasDown) mainMenu.Visible = !mainMenu.Visible;
+        f10WasDown = f10Down;
 
         Function.Call(Hash.REQUEST_IPL, "v_int_40");
         foreach (int dh in allStationDoors)
@@ -377,6 +379,27 @@ public class LSPatrolEnhancement : Script
                 new PointF(GTA.UI.Screen.Width / 2f, 12f), 0.34f, Color.White, GTA.UI.Font.ChaletLondon, Alignment.Center);
             cad.Outline = true;
             cad.Draw();
+        }
+
+        if (me.IsInVehicle() && onDuty)
+        {
+            Vehicle v = me.CurrentVehicle;
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 85))
+            {
+                v.IsSirenActive = !v.IsSirenActive;
+                if (v.IsSirenActive) Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, v.Handle, sirenMuted);
+            }
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 29)) ToggleSirenTone();
+            if (Function.Call< bool >(Hash.IS_CONTROL_PRESSED, 0, 86))
+            {
+                if (hornHoldTime == 0) hornHoldTime = Game.GameTime + 600;
+                else if (Math.Sign(Game.GameTime - hornHoldTime) == 1)
+                {
+                    hornHoldTime = -1;
+                    HandleTrafficStop();
+                }
+            }
+            else hornHoldTime = 0;
         }
 
         if (me.Position.DistanceTo(mrpdDesk) < 25f)
@@ -427,3 +450,4 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
+
