@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Windows.Forms;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -33,7 +32,6 @@ public class LSPatrolEnhancement : Script
     {
         SetupMenus();
         Tick += OnTick;
-        KeyDown += OnKeyDown;
     }
 
     private void RadioDispatch(string title, string msg, string reportName)
@@ -146,11 +144,6 @@ public class LSPatrolEnhancement : Script
             Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, Game.Player.Character.Handle, true);
             RadioDispatch("DISPATCH", callsign + " showing 10-42 off duty.", "");
         }
-    }
-
-    private void OnKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.F10) mainMenu.Visible = !mainMenu.Visible;
     }
 
     private void OnTick(object sender, EventArgs e)
