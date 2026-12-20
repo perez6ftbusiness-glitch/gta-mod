@@ -24,7 +24,7 @@ public class LSPatrolEnhancement : Script
             string logDir = Path.Combine(baseDir, "LSPatrolEnhancement");
             Directory.CreateDirectory(logDir);
             File.AppendAllText(Path.Combine(logDir, "startup.log"),
-                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v4.0 Kinetic + Code 4 + Pursuit AI\n");
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v4.1 Traffic, Patrol & Transport Fix\n");
         }
         catch { }
 
@@ -71,7 +71,7 @@ public class LSPatrolEnhancement : Script
         {
             announced = true;
             Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            GTA.UI.Notification.PostTicker("~b~[LSPatrol v4.0]~s~ Kinetic + Code 4 + Pursuit AI (~g~Active~s~)\nDouble-tap ~y~Duck/Stealth~s~ = Holster | Aim + ~y~Left~s~ = Code 4 Clear", true);
+            GTA.UI.Notification.PostTicker("~b~[LSPatrol v4.1]~s~ Traffic, Patrol & Transport Fix (~g~Active~s~)", true);
         }
 
         if (!me.IsInVehicle())
@@ -124,8 +124,8 @@ public class LSPatrolEnhancement : Script
             Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
 
         Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
-        bool inPursuit = me.IsInVehicle() && myCar != null && myCar.IsSirenActive && Math.Sign(myCar.Speed - 17f) == 1;
-        bool sceneActive = myCar != null && myCar.Exists() && (myCar.IsSirenActive || Math.Sign(25f - myCar.Position.DistanceTo(me.Position)) == 1);
+        bool lightsOn = myCar != null && myCar.Exists() && myCar.IsSirenActive;
+        bool inPursuit = me.IsInVehicle() && lightsOn && Math.Sign(myCar.Speed - 17f) == 1;
         bool gunThreat = false;
         Vector3 threatPos = me.Position;
 
@@ -149,11 +149,16 @@ public class LSPatrolEnhancement : Script
 
             int drvType = Function.Call< int >(Hash.GET_PED_TYPE, drv.Handle);
             bool isAmb = v.Model.Hash == unchecked((int)0x45D566D0);
+            bool isTransport = v.Model.Hash == unchecked((int)0x1B38E955) || v.Model.Hash == unchecked((int)0x79FBB0C5);
             float dist = v.Position.DistanceTo(me.Position);
+
+            if (isTransport) continue;
 
             if (drvType == 6 || isAmb)
             {
-                if (code4Mode)
+                int vSt = aiState.ContainsKey(v.Handle) ? (int)aiState[v.Handle] : 0;
+
+                if (code4Mode && vSt != 0)
                 {
                     aiState[v.Handle] = 0;
                     v.IsSirenActive = false;
@@ -169,8 +174,7 @@ public class LSPatrolEnhancement : Script
                     continue;
                 }
 
-                int vSt = aiState.ContainsKey(v.Handle) ? (int)aiState[v.Handle] : 0;
-                if (vSt == 0 && Math.Sign(28f - dist) == 1 && Math.Sign(dist - 13f) == 1 && v.IsSirenActive)
+                if (vSt == 0 && v.IsSirenActive && Math.Sign(28f - dist) == 1 && Math.Sign(dist - 12f) == 1)
                 {
                     aiState[v.Handle] = 1;
                     drv.BlockPermanentEvents = true;
@@ -180,7 +184,7 @@ public class LSPatrolEnhancement : Script
                     float heading = (myCar != null && myCar.Exists()) ? myCar.Heading : me.Heading;
                     Function.Call(Hash.TASK_VEHICLE_PARK, drv.Handle, v.Handle, parkPos.X, parkPos.Y, parkPos.Z, heading, 1, 14f, true);
                 }
-                else if (vSt != 2 && Math.Sign(14f - dist) == 1 && Math.Sign(5f - v.Speed) == 1)
+                else if (vSt == 1 && Math.Sign(14f - dist) == 1 && Math.Sign(5f - v.Speed) == 1)
                 {
                     aiState[v.Handle] = 2;
                     v.IsSirenActive = false;
@@ -195,9 +199,9 @@ public class LSPatrolEnhancement : Script
                     }
                 }
             }
-            else if (sceneActive && !inPursuit && Math.Sign(22f - dist) == 1 && Math.Sign(dist - 4f) == 1)
+            else if (lightsOn && !inPursuit && Math.Sign(20f - dist) == 1 && Math.Sign(dist - 4f) == 1)
             {
-                Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, drv.Handle, v.Handle, 27, 1400);
+                Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, drv.Handle, v.Handle, 27, 1200);
             }
         }
 
