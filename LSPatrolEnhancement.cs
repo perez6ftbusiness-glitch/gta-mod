@@ -7,8 +7,9 @@ using GTA.Native;
 
 public class LSPatrolEnhancement : Script
 {
-    private bool announced = false;
-    private int nextScan = 0;
+    private bool announced = false, holstered = true, torchOn = false, code4Mode = false;
+    private int nextScan = 0, tapTimer = 0, tapCount = 0;
+    private uint lastDutyWep = 0x5EF9FEC4;
     private Hashtable aiState = new Hashtable();
     private readonly int[] copDoors = {
         631614199, -1320876379, 185711165, -2023754432,
@@ -23,7 +24,7 @@ public class LSPatrolEnhancement : Script
             string logDir = Path.Combine(baseDir, "LSPatrolEnhancement");
             Directory.CreateDirectory(logDir);
             File.AppendAllText(Path.Combine(logDir, "startup.log"),
-                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v3.1 Scene, EMS & Surrender Fix\n");
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v4.0 Kinetic + Code 4 + Pursuit AI\n");
         }
         catch { }
 
@@ -40,30 +41,95 @@ public class LSPatrolEnhancement : Script
     {
         return w != 0xA2719263 && w != 0x3656C8C1 && w != 0x678B81B1 && w != 0x958A4A8F && w != 0x4E875F73 && w != 0xF9DCBF2D;
     }
+
+    private void KineticHolsterToggle(Ped me)
+    {
+        Function.Call(Hash.REQUEST_ANIM_DICT, "reaction@intimidation@cop@unarmed");
+        me.Task.PlayAnimation("reaction@intimidation@cop@unarmed", "intro", 8f, 650, AnimationFlags.UpperBodyOnly);
+        uint cur = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, me.Handle);
+        if (cur != 0xA2719263)
+        {
+            lastDutyWep = cur;
+            Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, 0xA2719263, true);
+            holstered = true;
+            GTA.UI.Notification.PostTicker("~b~[Kinetic]~s~ Weapon holstered.", true);
+        }
+        else
+        {
+            Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, lastDutyWep, 120, false, true);
+            Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, lastDutyWep, true);
+            holstered = false;
+            GTA.UI.Notification.PostTicker("~b~[Kinetic]~s~ Weapon drawn.", true);
+        }
+    }
     private void OnTick(object sender, EventArgs e)
     {
-        if (!announced && Game.Player.Character != null && Game.Player.Character.Exists())
+        Ped me = Game.Player.Character;
+        if (me == null || !me.Exists()) return;
+
+        if (!announced)
         {
             announced = true;
             Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            GTA.UI.Notification.PostTicker("~b~[LSPatrol Enhancement v3.1]~s~ Scene, EMS & AI Fix (~g~Active~s~).", true);
+            GTA.UI.Notification.PostTicker("~b~[LSPatrol v4.0]~s~ Kinetic + Code 4 + Pursuit AI (~g~Active~s~)\nDouble-tap ~y~Duck/Stealth~s~ = Holster | Aim + ~y~Left~s~ = Code 4 Clear", true);
         }
+
+        if (!me.IsInVehicle())
+        {
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 36))
+            {
+                if (Math.Sign(tapTimer - Game.GameTime) == 1) tapCount++;
+                else tapCount = 1;
+                tapTimer = Game.GameTime + 420;
+
+                if (tapCount == 2)
+                {
+                    tapCount = 0;
+                    KineticHolsterToggle(me);
+                }
+            }
+
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 47))
+            {
+                torchOn = !torchOn;
+                uint w = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, me.Handle);
+                if (w == 0xA2719263)
+                {
+                    Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x8BB05FD7, 1, false, true);
+                    GTA.UI.Notification.PostTicker(torchOn ? "~b~[Kinetic]~s~ Duty Flashlight ~g~ON~s~" : "~b~[Kinetic]~s~ Duty Flashlight ~r~OFF~s~", true);
+                }
+                else
+                {
+                    Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, me.Handle, w, 0x359B7AAE);
+                    Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, me.Handle, w, 0x7BC4CDDC);
+                    Function.Call(Hash.SET_FLASH_LIGHT_FADE_DISTANCE, 35f);
+                    GTA.UI.Notification.PostTicker(torchOn ? "~b~[Kinetic]~s~ Tactical Light ~g~ON~s~" : "~b~[Kinetic]~s~ Tactical Light ~r~OFF~s~", true);
+                }
+            }
+
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 174) && Function.Call< bool >(Hash.IS_CONTROL_PRESSED, 0, 25))
+            {
+                code4Mode = true;
+                GTA.UI.Notification.PostTicker("~g~[Dispatch] Code 4:~s~ All backup & EMS units clearing scene.", true);
+            }
+        }
+
+        if (torchOn && !me.IsInVehicle())
+            Function.Call(Hash.SET_FLASH_LIGHT_ENABLED, me.Handle, true);
 
         if (Math.Sign(nextScan - Game.GameTime) == 1) return;
         nextScan = Game.GameTime + 450;
-
-        Ped me = Game.Player.Character;
-        if (me == null || !me.Exists()) return;
 
         foreach (int dh in copDoors)
             Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
 
         Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
+        bool inPursuit = me.IsInVehicle() && myCar != null && myCar.IsSirenActive && Math.Sign(myCar.Speed - 17f) == 1;
         bool sceneActive = myCar != null && myCar.Exists() && (myCar.IsSirenActive || Math.Sign(25f - myCar.Position.DistanceTo(me.Position)) == 1);
         bool gunThreat = false;
         Vector3 threatPos = me.Position;
 
-        Ped[] peds = World.GetNearbyPeds(me, 75f);
+        Ped[] peds = World.GetNearbyPeds(me, 80f);
         foreach (Ped p in peds)
         {
             if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
@@ -75,8 +141,7 @@ public class LSPatrolEnhancement : Script
                 threatPos = p.Position;
             }
         }
-
-        foreach (Vehicle v in World.GetNearbyVehicles(me, 32f))
+        foreach (Vehicle v in World.GetNearbyVehicles(me, 45f))
         {
             if (v == null || !v.Exists() || v == myCar) continue;
             Ped drv = v.Driver;
@@ -88,6 +153,22 @@ public class LSPatrolEnhancement : Script
 
             if (drvType == 6 || isAmb)
             {
+                if (code4Mode)
+                {
+                    aiState[v.Handle] = 0;
+                    v.IsSirenActive = false;
+                    drv.BlockPermanentEvents = false;
+                    drv.Task.CruiseWithVehicle(v, 16f, DrivingStyle.Normal);
+                    continue;
+                }
+
+                if (inPursuit && drvType == 6)
+                {
+                    Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, drv.Handle, 1.0f);
+                    Function.Call(Hash.SET_DRIVER_ABILITY, drv.Handle, 1.0f);
+                    continue;
+                }
+
                 int vSt = aiState.ContainsKey(v.Handle) ? (int)aiState[v.Handle] : 0;
                 if (vSt == 0 && Math.Sign(28f - dist) == 1 && Math.Sign(dist - 13f) == 1 && v.IsSirenActive)
                 {
@@ -114,11 +195,13 @@ public class LSPatrolEnhancement : Script
                     }
                 }
             }
-            else if (sceneActive && Math.Sign(22f - dist) == 1 && Math.Sign(dist - 4f) == 1)
+            else if (sceneActive && !inPursuit && Math.Sign(22f - dist) == 1 && Math.Sign(dist - 4f) == 1)
             {
                 Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, drv.Handle, v.Handle, 27, 1400);
             }
         }
+
+        if (code4Mode) code4Mode = false;
 
         foreach (Ped p in peds)
         {
@@ -209,4 +292,3 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
-
