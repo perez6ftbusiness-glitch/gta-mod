@@ -20,11 +20,13 @@ public class LSPatrolEnhancement : Script
     private NativeMenu pedMenu = new NativeMenu("STOP THE PED", "SUSPECT INTERACTION");
     private NativeMenu askMenu = new NativeMenu("QUESTION SUSPECT", "FIELD INTERVIEW");
 
-    private bool onDuty = false, holstered = true, torchOn = false, isCuffed = false, f10WasDown = false, sirenMuted = true;
+    private bool onDuty = false, holstered = true, torchOn = false, isCuffed = false, f10WasDown = false, sirenAudible = false;
     private string agency = "LSPD", callsign = "1-ADAM-12", status = "10-7 OFF DUTY";
-    private int shiftXP = 0, tapTimer = 0, tapCount = 0, hornHoldTime = 0;
+    private int shiftXP = 0, tapTimer = 0, tapCount = 0, hornHoldUntil = 0;
+    private bool hornTriggered = false;
     private uint dutyPistol = 0x5EF9FEC4;
     private Vehicle cruiser = null, pulledCar = null;
+    private Blip stopBlip = null;
     private Ped targetPed = null;
     private Random rng = new Random();
 
@@ -42,13 +44,9 @@ public class LSPatrolEnhancement : Script
         Tick += OnTick;
     }
 
-    private void RadioDispatch(string title, string msg, string reportName)
+    private void RadioDispatch(string title, string msg)
     {
-        Function.Call(Hash.SET_AUDIO_FLAG, "AllowPoliceScannerWhenPlayerHasNoWantedLevel", true);
-        Function.Call(Hash.SET_AUDIO_FLAG, "OnlyAllowScriptTriggerPoliceScanner", false);
-        Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Start_Squelch", "CB_RADIO_SFX", true);
-        if (!string.IsNullOrEmpty(reportName))
-            Function.Call(Hash.PLAY_POLICE_REPORT, reportName, 0.0f);
+        Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Menu_Accept", "Phone_SoundSet_Default", true);
         Notification.PostTicker("~b~[" + title + "]~s~ " + msg, true);
     }
 
@@ -71,12 +69,16 @@ public class LSPatrolEnhancement : Script
         itemDuty.Activated += (s, e) => ToggleDuty();
         mainMenu.Add(itemDuty);
 
-        var itemStop = new NativeItem("Initiate / End Traffic Stop", "Or hold Horn (E) behind any car to pull them over.");
+        var itemStop = new NativeItem("Initiate / Release Traffic Stop", "Or hold Horn for 0.6s behind a car in your lane.");
         itemStop.Activated += (s, e) => HandleTrafficStop();
         mainMenu.Add(itemStop);
 
-        var itemSiren = new NativeItem("Toggle Siren Tone (Code 2 Lights / Code 3 Siren)", "Mute or unmute siren while keeping emergency lights on.");
-        itemSiren.Activated += (s, e) => ToggleSirenTone();
+        var itemLights = new NativeItem("Toggle Emergency Lights (ON / OFF)", "Turn cruiser lightbar on or off cleanly.");
+        itemLights.Activated += (s, e) => ToggleEmergencyLights();
+        mainMenu.Add(itemLights);
+
+        var itemSiren = new NativeItem("Toggle Siren Sound (Code 2 / Code 3)", "Switch between silent lights and full siren wail.");
+        itemSiren.Activated += (s, e) => ToggleSirenAudio();
         mainMenu.Add(itemSiren);
 
         mainMenu.AddSubMenu(pedMenu);
@@ -121,7 +123,7 @@ public class LSPatrolEnhancement : Script
             {
                 targetPed.SetIntoVehicle(cruiser, VehicleSeat.RightRear);
                 shiftXP += 15;
-                RadioDispatch("CAD", "Suspect secured in rear of " + callsign + " (+15 XP).", "");
+                RadioDispatch("CAD", "Suspect secured in rear of " + callsign + " (+15 XP).");
             }
         };
         pedMenu.Add(itemSeat);
@@ -146,15 +148,25 @@ public class LSPatrolEnhancement : Script
         AddCruiser("SWAT Riot BearCat", VehicleHash.Riot);
     }
 
-    private void ToggleSirenTone()
+    private void ToggleEmergencyLights()
     {
         Ped me = Game.Player.Character;
         Vehicle v = me.IsInVehicle() ? me.CurrentVehicle : cruiser;
         if (v == null || !v.Exists()) return;
-        sirenMuted = !sirenMuted;
-        v.IsSirenActive = true;
-        Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, v.Handle, sirenMuted);
-        Notification.PostTicker(sirenMuted ? "~b~[Siren]~s~ Code 2: ~y~Lights Only (Siren Muted)~s~" : "~b~[Siren]~s~ Code 3: ~r~Lights + Siren Active~s~", true);
+        v.IsSirenActive = !v.IsSirenActive;
+        if (v.IsSirenActive) Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, v.Handle, !sirenAudible);
+        Notification.PostTicker(v.IsSirenActive ? "~b~[Lightbar]~s~ Emergency Lights ~g~ON~s~" : "~b~[Lightbar]~s~ Emergency Lights ~r~OFF~s~", true);
+    }
+
+    private void ToggleSirenAudio()
+    {
+        Ped me = Game.Player.Character;
+        Vehicle v = me.IsInVehicle() ? me.CurrentVehicle : cruiser;
+        if (v == null || !v.Exists()) return;
+        sirenAudible = !sirenAudible;
+        if (sirenAudible) v.IsSirenActive = true;
+        Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, v.Handle, !sirenAudible);
+        Notification.PostTicker(sirenAudible ? "~b~[Siren]~s~ Code 3: ~r~Siren Wail ON~s~" : "~b~[Siren]~s~ Code 2: ~y~Silent Lights Only~s~", true);
     }
     private void AddQuestion(string label, string topic)
     {
@@ -218,7 +230,7 @@ public class LSPatrolEnhancement : Script
                      (r == 1) ? "~y~SUSPENDED LICENSE | CITATION ELIGIBLE~s~" :
                      (r == 2) ? "~r~ACTIVE ARREST WARRANT (211 BURGLARY)~s~" :
                                 "~r~ACTIVE WARRANT (NARCOTICS POSSESSION)~s~";
-        RadioDispatch("CAD RECORDS", "Plate [" + plate + "] -> " + rec, "CRIMES_SUSPECT_ON_THE_RUN_01");
+        RadioDispatch("CAD RECORDS", "Plate [" + plate + "] -> " + rec);
         shiftXP += 5;
     }
 
@@ -254,9 +266,11 @@ public class LSPatrolEnhancement : Script
         }
         else { p.Task.ClearAll(); p.BlockPermanentEvents = false; }
     }
+
     private void HandleTrafficStop()
     {
         Ped me = Game.Player.Character;
+        if (stopBlip != null && stopBlip.Exists()) { stopBlip.Delete(); stopBlip = null; }
         if (pulledCar != null && pulledCar.Exists())
         {
             if (pulledCar.Driver != null && pulledCar.Driver.Exists())
@@ -266,15 +280,18 @@ public class LSPatrolEnhancement : Script
             }
             pulledCar = null;
             status = "10-8 ON PATROL";
-            RadioDispatch("DISPATCH", callsign + " clear from traffic stop, back 10-8.", "");
+            RadioDispatch("DISPATCH", callsign + " clear from traffic stop, back 10-8.");
             return;
         }
+        Vector3 ahead = me.GetOffsetPosition(new Vector3(0f, 16f, 0f));
         Vehicle best = null;
-        float bestDist = 30f;
-        foreach (Vehicle v in World.GetNearbyVehicles(me, 30f))
+        float bestDist = 24f;
+        foreach (Vehicle v in World.GetNearbyVehicles(ahead, 24f))
         {
-            if (v == null || !v.Exists() || v == cruiser || v.Driver == null || !v.Driver.Exists()) continue;
-            float d = v.Position.DistanceTo(me.Position);
+            if (v == null || !v.Exists() || v == cruiser || v.Driver == null || !v.Driver.Exists() || v.IsDead) continue;
+            float hDiff = Math.Abs(v.Heading - me.Heading);
+            if (hDiff > 65f && hDiff < 295f) continue;
+            float d = v.Position.DistanceTo(ahead);
             if (d < bestDist) { bestDist = d; best = v; }
         }
         if (best != null)
@@ -282,19 +299,21 @@ public class LSPatrolEnhancement : Script
             pulledCar = best;
             targetPed = best.Driver;
             status = "10-11 TRAFFIC STOP";
+            stopBlip = best.AddBlip();
+            stopBlip.Color = BlipColor.Yellow;
             if (me.IsInVehicle())
             {
                 me.CurrentVehicle.IsSirenActive = true;
-                sirenMuted = true;
+                sirenAudible = false;
                 Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, me.CurrentVehicle.Handle, true);
             }
             best.Driver.BlockPermanentEvents = true;
-            Vector3 curb = best.GetOffsetPosition(new Vector3(4.2f, 15f, 0f));
-            Function.Call(Hash.TASK_VEHICLE_PARK, best.Driver.Handle, best.Handle, curb.X, curb.Y, curb.Z, best.Heading, 0, 14f, true);
-            RadioDispatch("10-11 STOP", "Pulling over plate [" + best.Mods.LicensePlate + "] to right curb.", "CRIMES_TRAFFIC_STOP_01");
+            Vector3 curb = best.GetOffsetPosition(new Vector3(3.8f, 16f, 0f));
+            Function.Call(Hash.TASK_VEHICLE_PARK, best.Driver.Handle, best.Handle, curb.X, curb.Y, curb.Z, best.Heading, 0, 12f, true);
+            RadioDispatch("10-11 STOP", "Pulling over [" + best.Mods.LicensePlate + "] — follow yellow blip to curb.");
         }
+        else Notification.PostTicker("~y~No vehicle ahead in your lane to pull over.~s~", true);
     }
-
     private void AddDept(string label, string code, string unit, PedHash model)
     {
         var item = new NativeItem(label, "Switch agency, uniform, and CAD callsign.");
@@ -303,7 +322,7 @@ public class LSPatrolEnhancement : Script
             agency = code; callsign = unit;
             Game.Player.ChangeModel(new Model(model));
             if (onDuty) EquipGear();
-            RadioDispatch("CAD UPDATE", "Unit " + callsign + " assigned to " + agency + ".", "");
+            RadioDispatch("CAD UPDATE", "Unit " + callsign + " assigned to " + agency + ".");
         };
         deptMenu.Add(item);
     }
@@ -321,7 +340,7 @@ public class LSPatrolEnhancement : Script
             {
                 cruiser.PlaceOnGround(); cruiser.IsPersistent = true;
                 me.SetIntoVehicle(cruiser, VehicleSeat.Driver);
-                RadioDispatch("GARAGE", label + " deployed for " + callsign + ".", "");
+                RadioDispatch("GARAGE", label + " deployed for " + callsign + ".");
             }
         };
         carMenu.Add(item);
@@ -348,13 +367,13 @@ public class LSPatrolEnhancement : Script
         {
             status = "10-8 ON PATROL"; Game.MaxWantedLevel = 0; Game.Player.WantedLevel = 0;
             EquipGear();
-            RadioDispatch("DISPATCH", callsign + " showing 10-41 and 10-8. Have a safe shift.", "DIVERTING_ALL_UNITS_01");
+            RadioDispatch("DISPATCH", callsign + " showing 10-41 and 10-8. Have a safe shift.");
         }
         else
         {
             status = "10-7 OFF DUTY"; Game.MaxWantedLevel = 5;
             Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, Game.Player.Character.Handle, true);
-            RadioDispatch("DISPATCH", callsign + " showing 10-42 off duty.", "");
+            RadioDispatch("DISPATCH", callsign + " showing 10-42 off duty.");
         }
     }
 
@@ -365,7 +384,8 @@ public class LSPatrolEnhancement : Script
         if (me == null || !me.Exists()) return;
 
         bool f10Down = (GetAsyncKeyState(0x79) & 0x8000) != 0;
-        if (f10Down && !f10WasDown) mainMenu.Visible = !mainMenu.Visible;
+        if ((f10Down && !f10WasDown) || Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 171))
+            mainMenu.Visible = !mainMenu.Visible;
         f10WasDown = f10Down;
 
         Function.Call(Hash.REQUEST_IPL, "v_int_40");
@@ -383,23 +403,21 @@ public class LSPatrolEnhancement : Script
 
         if (me.IsInVehicle() && onDuty)
         {
-            Vehicle v = me.CurrentVehicle;
-            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 85))
-            {
-                v.IsSirenActive = !v.IsSirenActive;
-                if (v.IsSirenActive) Function.Call(Hash.SET_VEHICLE_HAS_MUTED_SIRENS, v.Handle, sirenMuted);
-            }
-            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 29)) ToggleSirenTone();
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 29)) ToggleEmergencyLights();
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) ToggleSirenAudio();
             if (Function.Call< bool >(Hash.IS_CONTROL_PRESSED, 0, 86))
             {
-                if (hornHoldTime == 0) hornHoldTime = Game.GameTime + 600;
-                else if (Math.Sign(Game.GameTime - hornHoldTime) == 1)
+                if (!hornTriggered)
                 {
-                    hornHoldTime = -1;
-                    HandleTrafficStop();
+                    if (hornHoldUntil == 0) hornHoldUntil = Game.GameTime + 650;
+                    else if (Math.Sign(Game.GameTime - hornHoldUntil) == 1)
+                    {
+                        hornTriggered = true;
+                        HandleTrafficStop();
+                    }
                 }
             }
-            else hornHoldTime = 0;
+            else { hornHoldUntil = 0; hornTriggered = false; }
         }
 
         if (me.Position.DistanceTo(mrpdDesk) < 25f)
@@ -418,7 +436,7 @@ public class LSPatrolEnhancement : Script
                 {
                     EquipGear();
                     Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x83BF0278, 240, false, false);
-                    RadioDispatch("ARMORY", "Duty belt, armor, and Carbine Rifle signed out.", "");
+                    RadioDispatch("ARMORY", "Duty belt, armor, and Carbine Rifle signed out.");
                 }
             }
         }
@@ -450,4 +468,3 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
-
