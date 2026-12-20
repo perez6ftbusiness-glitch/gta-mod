@@ -163,7 +163,7 @@ public class LSPatrolEnhancement : Script
         {
             Game.Player.WantedLevel = 0;
             var cad = new TextElement("~b~[" + agency + " | " + callsign + "]~s~ " + status + " | ~g~XP: " + shiftXP,
-                new PointF(Screen.Width - 20f, 38f), 0.34f, Color.White, GTA.UI.Font.ChaletLondon, Alignment.Right);
+                new PointF(GTA.UI.Screen.Width - 20f, 38f), 0.34f, Color.White, GTA.UI.Font.ChaletLondon, Alignment.Right);
             cad.Outline = true;
             cad.Draw();
         }
@@ -174,12 +174,12 @@ public class LSPatrolEnhancement : Script
             World.DrawMarker(MarkerType.VerticalCylinder, mrpdArmory - new Vector3(0, 0, 1f), Vector3.Zero, Vector3.Zero, new Vector3(1.2f, 1.2f, 0.8f), Color.FromArgb(150, 255, 165, 0));
             if (me.Position.DistanceTo(mrpdDesk) < 1.6f)
             {
-                Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to Clock In/Out or open ~b~Police CAD~s~.");
+                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to Clock In/Out or open ~b~Police CAD~s~.");
                 if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) ToggleDuty();
             }
             if (me.Position.DistanceTo(mrpdArmory) < 1.6f && onDuty)
             {
-                Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to restock ~y~Armory Gear & Carbine Rifle~s~.");
+                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to restock ~y~Armory Gear & Carbine Rifle~s~.");
                 if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51))
                 {
                     EquipGear();
