@@ -13,12 +13,16 @@ public class LSPatrolEnhancement : Script
     private NativeMenu mainMenu = new NativeMenu("LSPD CAD", "DEPARTMENT & PATROL");
     private NativeMenu deptMenu = new NativeMenu("DEPARTMENTS", "SELECT AGENCY");
     private NativeMenu carMenu = new NativeMenu("GARAGE", "SPAWN PATROL UNIT");
+    private NativeMenu pedMenu = new NativeMenu("STOP THE PED", "SUSPECT INTERACTION");
+    private NativeMenu askMenu = new NativeMenu("QUESTION SUSPECT", "FIELD INTERVIEW");
 
-    private bool onDuty = false, holstered = true, torchOn = false;
-    private string agency = "LSPD", callsign = "1-LINCOLN-12", status = "10-7 OFF DUTY";
+    private bool onDuty = false, holstered = true, torchOn = false, isCuffed = false;
+    private string agency = "LSPD", callsign = "1-ADAM-12", status = "10-7 OFF DUTY";
     private int shiftXP = 0, tapTimer = 0, tapCount = 0;
     private uint dutyPistol = 0x5EF9FEC4;
-    private Vehicle cruiser = null;
+    private Vehicle cruiser = null, pulledCar = null;
+    private Ped targetPed = null;
+    private Random rng = new Random();
 
     private readonly Vector3 mrpdDesk = new Vector3(441.2f, -981.9f, 30.7f);
     private readonly Vector3 mrpdArmory = new Vector3(452.3f, -980.1f, 30.7f);
@@ -26,7 +30,7 @@ public class LSPatrolEnhancement : Script
     private readonly int[] allStationDoors = {
         631614199, -1320876379, 185711165, -2023754432,
         -1033001619, 1557126584, -1437850419, 749848321,
-        -1156020871, -1033001619, 1145337974, -844496820
+        -1156020871, 1145337974, -844496820
     };
     public LSPatrolEnhancement()
     {
@@ -42,26 +46,80 @@ public class LSPatrolEnhancement : Script
         Notification.PostTicker("~b~[" + title + "]~s~ " + msg, true);
     }
 
+    private void PedSpeak(Ped p, string speech, string subtitle)
+    {
+        if (p == null || !p.Exists()) return;
+        Function.Call(Hash.PLAY_PED_AMBIENT_SPEECH_NATIVE, p.Handle, speech, "SPEECH_PARAMS_FORCE_NORMAL");
+        Notification.PostTicker("~y~[Suspect]~s~ \"" + subtitle + "\"", true);
+    }
+
     private void SetupMenus()
     {
         pool.Add(mainMenu);
         pool.Add(deptMenu);
         pool.Add(carMenu);
+        pool.Add(pedMenu);
+        pool.Add(askMenu);
 
         var itemDuty = new NativeItem("Clock In / Clock Out (10-41 / 10-7)", "Toggle active patrol duty and load duty belt.");
         itemDuty.Activated += (s, e) => ToggleDuty();
         mainMenu.Add(itemDuty);
 
-        var itemTeleport = new NativeItem("Warp to Mission Row Station Desk", "Teleport inside unlocked MRPD lobby & offices.");
-        itemTeleport.Activated += (s, e) =>
-        {
-            Game.Player.Character.Position = mrpdDesk;
-            RadioDispatch("DISPATCH", "Arrived at Mission Row Station.", "");
-        };
-        mainMenu.Add(itemTeleport);
+        var itemStop = new NativeItem("Initiate / End Traffic Stop", "Pull over vehicle ahead or release stopped car.");
+        itemStop.Activated += (s, e) => HandleTrafficStop();
+        mainMenu.Add(itemStop);
 
+        mainMenu.AddSubMenu(pedMenu);
         mainMenu.AddSubMenu(deptMenu);
         mainMenu.AddSubMenu(carMenu);
+
+        var itemWarp = new NativeItem("Warp to Mission Row Station Desk", "Teleport inside unlocked MRPD lobby & offices.");
+        itemWarp.Activated += (s, e) => { Game.Player.Character.Position = mrpdDesk; };
+        mainMenu.Add(itemWarp);
+
+        var itemId = new NativeItem("Ask for ID & Run CAD Warrant Check", "Check driver/pedestrian license and warrant status.");
+        itemId.Activated += (s, e) => RunIdCheck();
+        pedMenu.Add(itemId);
+
+        pedMenu.AddSubMenu(askMenu);
+
+        var itemExit = new NativeItem("Order Driver Out of Vehicle", "Command stopped driver to step out onto sidewalk.");
+        itemExit.Activated += (s, e) =>
+        {
+            if (pulledCar != null && pulledCar.Exists() && pulledCar.Driver != null && pulledCar.Driver.Exists())
+            {
+                targetPed = pulledCar.Driver;
+                targetPed.Task.LeaveVehicle();
+                targetPed.BlockPermanentEvents = true;
+                PedSpeak(targetPed, "APOLOGY_NO_TROUBLE", "Alright officer, I'm stepping out right now.");
+            }
+        };
+        pedMenu.Add(itemExit);
+
+        var itemPat = new NativeItem("Pat Down / Search Suspect", "Search pockets for weapons or illegal narcotics.");
+        itemPat.Activated += (s, e) => PatDownSuspect();
+        pedMenu.Add(itemPat);
+
+        var itemCuff = new NativeItem("Handcuff / Uncuff Suspect", "Place suspect in restraints behind their back.");
+        itemCuff.Activated += (s, e) => ToggleCuffs();
+        pedMenu.Add(itemCuff);
+
+        var itemSeat = new NativeItem("Place Suspect in Rear Cruiser Seat", "Escort cuffed suspect into back seat of your cruiser.");
+        itemSeat.Activated += (s, e) =>
+        {
+            if (targetPed != null && targetPed.Exists() && cruiser != null && cruiser.Exists())
+            {
+                targetPed.SetIntoVehicle(cruiser, VehicleSeat.RightRear);
+                shiftXP += 15;
+                RadioDispatch("CAD", "Suspect secured in rear of " + callsign + " (+15 XP).", "");
+            }
+        };
+        pedMenu.Add(itemSeat);
+
+        AddQuestion("Ask: Where are you heading?", "DEST");
+        AddQuestion("Ask: Why were you driving/acting like that?", "BEHAVIOR");
+        AddQuestion("Ask: Have you had anything to drink or smoke?", "SUBSTANCE");
+        AddQuestion("Ask: Anything illegal on you or in the car?", "SEARCH");
 
         AddDept("LSPD (City Police)", "LSPD", "1-ADAM-12", PedHash.Cop01SMY);
         AddDept("LSSD (Blaine County Sheriff)", "LSSD", "2-DAVID-20", PedHash.Sheriff01SMY);
@@ -78,13 +136,164 @@ public class LSPatrolEnhancement : Script
         AddCruiser("SWAT Riot BearCat", VehicleHash.Riot);
     }
 
+    private void AddQuestion(string label, string topic)
+    {
+        var item = new NativeItem(label, "Dynamic scenario-based interview with ped voice.");
+        item.Activated += (s, e) =>
+        {
+            Ped p = GetClosestSubject();
+            if (p == null) return;
+            targetPed = p;
+            int roll = rng.Next(3);
+            if (topic == "DEST")
+            {
+                if (pulledCar != null && pulledCar.Exists())
+                    PedSpeak(p, roll == 0 ? "GENERIC_HI" : "APOLOGY_NO_TROUBLE",
+                        roll == 0 ? "Just heading home from work over in Vinewood, officer." :
+                        roll == 1 ? "Picking up my cousin from Pillbox Hill, I didn't realize I was speeding." :
+                                    "Look, I'm late for my shift at the docks, can we make this quick?");
+                else
+                    PedSpeak(p, "GENERIC_WHATEVER",
+                        roll == 0 ? "Just out getting some fresh air, I live two blocks away." :
+                        roll == 1 ? "Waiting on a ride, I'm not bothering anybody." :
+                                    "Mindin' my own business, officer—is there a problem?");
+            }
+            else if (topic == "BEHAVIOR")
+            {
+                PedSpeak(p, roll == 2 ? "GENERIC_CURSE_MED" : "APOLOGY_NO_TROUBLE",
+                    roll == 0 ? "My bad officer, my phone fell under the seat and I swerved." :
+                    roll == 1 ? "Sorry about that, the brakes on this thing are acting up." :
+                                "Man, everybody drives crazy in Los Santos, why single me out?");
+            }
+            else if (topic == "SUBSTANCE")
+            {
+                PedSpeak(p, roll == 0 ? "APOLOGY_NO_TROUBLE" : "GENERIC_CURSE_MED",
+                    roll == 0 ? "Not a drop today, officer—I'm completely sober." :
+                    roll == 1 ? "Okay look... I had one beer with dinner two hours ago." :
+                                "I don't touch that stuff, you can check my eyes!");
+            }
+            else
+            {
+                PedSpeak(p, roll == 2 ? "GENERIC_CURSE_MED" : "GENERIC_THANKS",
+                    roll == 0 ? "Nothing illegal at all, you can look if you want." :
+                    roll == 1 ? "Just my tools and groceries in the trunk, nothing crazy." :
+                                "I know my rights, officer—I don't consent to anything!");
+            }
+        };
+        askMenu.Add(item);
+    }
+    private Ped GetClosestSubject()
+    {
+        Ped me = Game.Player.Character;
+        if (targetPed != null && targetPed.Exists() && targetPed.Position.DistanceTo(me.Position) < 8f) return targetPed;
+        Ped best = null;
+        float bestDist = 7f;
+        foreach (Ped p in World.GetNearbyPeds(me, 7f))
+        {
+            if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
+            int t = Function.Call< int >(Hash.GET_PED_TYPE, p.Handle);
+            if (t == 6) continue;
+            float d = p.Position.DistanceTo(me.Position);
+            if (d < bestDist) { bestDist = d; best = p; }
+        }
+        return best;
+    }
+
+    private void RunIdCheck()
+    {
+        Ped p = GetClosestSubject();
+        if (p == null) { Notification.PostTicker("~r~No suspect nearby.~s~", true); return; }
+        targetPed = p;
+        p.BlockPermanentEvents = true;
+        PedSpeak(p, "GENERIC_THANKS", "Here's my ID card, officer.");
+        int r = rng.Next(4);
+        string plate = (pulledCar != null && pulledCar.Exists()) ? pulledCar.Mods.LicensePlate : "N/A";
+        string rec = (r == 0) ? "~g~VALID LICENSE | NO WARRANTS~s~" :
+                     (r == 1) ? "~y~SUSPENDED LICENSE | CITATION ELIGIBLE~s~" :
+                     (r == 2) ? "~r~ACTIVE ARREST WARRANT (211 BURGLARY)~s~" :
+                                "~r~ACTIVE WARRANT (NARCOTICS POSSESSION)~s~";
+        RadioDispatch("CAD RECORDS", "Plate [" + plate + "] -> " + rec, "SCRIPTED_SCANNER_REPORT_A_01");
+        shiftXP += 5;
+    }
+
+    private void PatDownSuspect()
+    {
+        Ped p = GetClosestSubject();
+        if (p == null) return;
+        targetPed = p;
+        Function.Call(Hash.REQUEST_ANIM_DICT, "anim@gangops@facility@servers@bodysearch@");
+        Game.Player.Character.Task.PlayAnimation("anim@gangops@facility@servers@bodysearch@", "player_search", 8f, 1800, AnimationFlags.UpperBodyOnly);
+        int r = rng.Next(3);
+        string found = (r == 0) ? "~g~Clean (Wallet, Keys, Phone)~s~" :
+                       (r == 1) ? "~r~Contraband: Baggy of Methamphetamine~s~" :
+                                  "~r~Concealed Switchblade & Unmarked Pills~s~";
+        Notification.PostTicker("~b~[Pat-Down Result]~s~ " + found, true);
+        if (r > 0) PedSpeak(p, "GENERIC_CURSE_MED", "That's not mine! Somebody planted that on me!");
+    }
+
+    private void ToggleCuffs()
+    {
+        Ped p = GetClosestSubject();
+        if (p == null) return;
+        targetPed = p;
+        isCuffed = !isCuffed;
+        Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, isCuffed);
+        if (isCuffed)
+        {
+            p.BlockPermanentEvents = true;
+            Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arresting");
+            p.Task.PlayAnimation("mp_arresting", "idle", 8f, -1, AnimationFlags.Loop | AnimationFlags.UpperBodyOnly);
+            PedSpeak(p, "GENERIC_CURSE_MED", "Watch the wrists! Alright, I'm not resisting!");
+            shiftXP += 10;
+        }
+        else
+        {
+            p.Task.ClearAll();
+            p.BlockPermanentEvents = false;
+        }
+    }
+
+    private void HandleTrafficStop()
+    {
+        Ped me = Game.Player.Character;
+        if (pulledCar != null && pulledCar.Exists())
+        {
+            if (pulledCar.Driver != null && pulledCar.Driver.Exists())
+            {
+                pulledCar.Driver.BlockPermanentEvents = false;
+                pulledCar.Driver.Task.CruiseWithVehicle(pulledCar, 15f, DrivingStyle.Normal);
+            }
+            pulledCar = null;
+            status = "10-8 ON PATROL";
+            RadioDispatch("DISPATCH", callsign + " clear from traffic stop, back 10-8.", "");
+            return;
+        }
+        Vehicle best = null;
+        float bestDist = 28f;
+        foreach (Vehicle v in World.GetNearbyVehicles(me, 28f))
+        {
+            if (v == null || !v.Exists() || v == cruiser || v.Driver == null || !v.Driver.Exists()) continue;
+            float d = v.Position.DistanceTo(me.Position);
+            if (d < bestDist) { bestDist = d; best = v; }
+        }
+        if (best != null)
+        {
+            pulledCar = best;
+            targetPed = best.Driver;
+            status = "10-11 TRAFFIC STOP";
+            if (me.IsInVehicle()) me.CurrentVehicle.IsSirenActive = true;
+            best.Driver.BlockPermanentEvents = true;
+            Vector3 curb = best.GetOffsetPosition(new Vector3(2.2f, 12f, 0f));
+            Function.Call(Hash.TASK_VEHICLE_PARK, best.Driver.Handle, best.Handle, curb.X, curb.Y, curb.Z, best.Heading, 1, 12f, true);
+            RadioDispatch("10-11 STOP", "Initiating traffic stop on plate [" + best.Mods.LicensePlate + "].", "");
+        }
+    }
     private void AddDept(string label, string code, string unit, PedHash model)
     {
         var item = new NativeItem(label, "Switch agency, uniform, and CAD callsign.");
         item.Activated += (s, e) =>
         {
-            agency = code;
-            callsign = unit;
+            agency = code; callsign = unit;
             Game.Player.ChangeModel(new Model(model));
             if (onDuty) EquipGear();
             RadioDispatch("CAD UPDATE", "Unit " + callsign + " assigned to " + agency + ".", "");
@@ -103,14 +312,14 @@ public class LSPatrolEnhancement : Script
             cruiser = World.CreateVehicle(new Model(hash), pos, me.Heading);
             if (cruiser != null && cruiser.Exists())
             {
-                cruiser.PlaceOnGround();
-                cruiser.IsPersistent = true;
+                cruiser.PlaceOnGround(); cruiser.IsPersistent = true;
                 me.SetIntoVehicle(cruiser, VehicleSeat.Driver);
                 RadioDispatch("GARAGE", label + " deployed for " + callsign + ".", "");
             }
         };
         carMenu.Add(item);
     }
+
     private void EquipGear()
     {
         Ped me = Game.Player.Character;
@@ -120,8 +329,7 @@ public class LSPatrolEnhancement : Script
         Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x8BB05FD7, 1, false, false);
         Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x3656C8C1, 100, false, false);
         Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, dutyPistol, 120, false, false);
-        if (agency == "SWAT")
-            Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x83BF0278, 240, false, true);
+        if (agency == "SWAT") Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x83BF0278, 240, false, true);
         Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, 0xA2719263, true);
         holstered = true;
     }
@@ -131,16 +339,13 @@ public class LSPatrolEnhancement : Script
         onDuty = !onDuty;
         if (onDuty)
         {
-            status = "10-8 ON PATROL";
-            Game.MaxWantedLevel = 0;
-            Game.Player.WantedLevel = 0;
+            status = "10-8 ON PATROL"; Game.MaxWantedLevel = 0; Game.Player.WantedLevel = 0;
             EquipGear();
             RadioDispatch("DISPATCH", callsign + " showing 10-41 and 10-8. Have a safe shift.", "SCRIPTED_SCANNER_REPORT_A_01");
         }
         else
         {
-            status = "10-7 OFF DUTY";
-            Game.MaxWantedLevel = 5;
+            status = "10-7 OFF DUTY"; Game.MaxWantedLevel = 5;
             Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, Game.Player.Character.Handle, true);
             RadioDispatch("DISPATCH", callsign + " showing 10-42 off duty.", "");
         }
@@ -152,8 +357,14 @@ public class LSPatrolEnhancement : Script
         Ped me = Game.Player.Character;
         if (me == null || !me.Exists()) return;
 
-        if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 244))
+        if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 44))
             mainMenu.Visible = !mainMenu.Visible;
+
+        if (pool.AreAnyVisible)
+        {
+            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 244, true);
+            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 44, true);
+        }
 
         Function.Call(Hash.REQUEST_IPL, "v_int_40");
         foreach (int dh in allStationDoors)
@@ -163,7 +374,7 @@ public class LSPatrolEnhancement : Script
         {
             Game.Player.WantedLevel = 0;
             var cad = new TextElement("~b~[" + agency + " | " + callsign + "]~s~ " + status + " | ~g~XP: " + shiftXP,
-                new PointF(GTA.UI.Screen.Width - 20f, 38f), 0.34f, Color.White, GTA.UI.Font.ChaletLondon, Alignment.Right);
+                new PointF(GTA.UI.Screen.Width / 2f, 12f), 0.34f, Color.White, GTA.UI.Font.ChaletLondon, Alignment.Center);
             cad.Outline = true;
             cad.Draw();
         }
@@ -174,12 +385,12 @@ public class LSPatrolEnhancement : Script
             World.DrawMarker(MarkerType.VerticalCylinder, mrpdArmory - new Vector3(0, 0, 1f), Vector3.Zero, Vector3.Zero, new Vector3(1.2f, 1.2f, 0.8f), Color.FromArgb(150, 255, 165, 0));
             if (me.Position.DistanceTo(mrpdDesk) < 1.6f)
             {
-                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to Clock In/Out or open ~b~Police CAD~s~.");
+                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to Clock In/Out.");
                 if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) ToggleDuty();
             }
             if (me.Position.DistanceTo(mrpdArmory) < 1.6f && onDuty)
             {
-                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to restock ~y~Armory Gear & Carbine Rifle~s~.");
+                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to restock ~y~Armory Gear & Rifle~s~.");
                 if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51))
                 {
                     EquipGear();
