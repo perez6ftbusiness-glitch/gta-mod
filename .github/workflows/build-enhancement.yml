@@ -13,13 +13,13 @@ jobs:
           cat << 'EOF' > LSPatrolEnhancement.csproj
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
-              <TargetFramework>net48</TargetFramework>
+              <TargetFramework>net8.0-windows</TargetFramework>
               <AssemblyName>LSPatrolEnhancement</AssemblyName>
               <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+              <EnableWindowsTargeting>true</EnableWindowsTargeting>
             </PropertyGroup>
             <ItemGroup>
               <Compile Include="LSPatrolEnhancement.cs" />
-              <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
               <Reference Include="ScriptHookVDotNet3"><HintPath>ScriptHookVDotNet3.dll</HintPath></Reference>
               <Reference Include="LemonUI.SHVDN3"><HintPath>LemonUI.SHVDN3.dll</HintPath></Reference>
             </ItemGroup>
@@ -29,4 +29,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: LSPatrolEnhancement
-          path: bin/Release/net48/LSPatrolEnhancement.dll
+          path: bin/Release/net8.0-windows/LSPatrolEnhancement.dll
