@@ -23,7 +23,7 @@ public class LSPatrolEnhancement : Script
             string logDir = Path.Combine(baseDir, "LSPatrolEnhancement");
             Directory.CreateDirectory(logDir);
             File.AppendAllText(Path.Combine(logDir, "startup.log"),
-                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v3.0 Custom AI Brain Active\n");
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [LOADED] v3.1 Scene, EMS & Surrender Fix\n");
         }
         catch { }
 
@@ -46,11 +46,11 @@ public class LSPatrolEnhancement : Script
         {
             announced = true;
             Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            GTA.UI.Notification.PostTicker("~b~[LSPatrol Enhancement v3]~s~ Custom Ped & Cop AI Brain (~g~Active~s~).", true);
+            GTA.UI.Notification.PostTicker("~b~[LSPatrol Enhancement v3.1]~s~ Scene, EMS & AI Fix (~g~Active~s~).", true);
         }
 
         if (Math.Sign(nextScan - Game.GameTime) == 1) return;
-        nextScan = Game.GameTime + 400;
+        nextScan = Game.GameTime + 450;
 
         Ped me = Game.Player.Character;
         if (me == null || !me.Exists()) return;
@@ -59,6 +59,7 @@ public class LSPatrolEnhancement : Script
             Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
 
         Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
+        bool sceneActive = myCar != null && myCar.Exists() && (myCar.IsSirenActive || Math.Sign(25f - myCar.Position.DistanceTo(me.Position)) == 1);
         bool gunThreat = false;
         Vector3 threatPos = me.Position;
 
@@ -68,7 +69,6 @@ public class LSPatrolEnhancement : Script
             if (p == null || !p.Exists() || p.IsDead || p.IsPlayer) continue;
             int pType = Function.Call< int >(Hash.GET_PED_TYPE, p.Handle);
             uint wep = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, p.Handle);
-
             if (pType != 6 && IsGun(wep) && (p.IsInCombat || p.IsShooting))
             {
                 gunThreat = true;
@@ -76,40 +76,47 @@ public class LSPatrolEnhancement : Script
             }
         }
 
-        foreach (Vehicle v in World.GetNearbyVehicles(me, 30f))
+        foreach (Vehicle v in World.GetNearbyVehicles(me, 32f))
         {
             if (v == null || !v.Exists() || v == myCar) continue;
             Ped drv = v.Driver;
             if (drv == null || !drv.Exists() || drv.IsPlayer) continue;
 
             int drvType = Function.Call< int >(Hash.GET_PED_TYPE, drv.Handle);
-            if (drvType == 6)
+            bool isAmb = v.Model.Hash == unchecked((int)0x45D566D0);
+            float dist = v.Position.DistanceTo(me.Position);
+
+            if (drvType == 6 || isAmb)
             {
-                float dist = v.Position.DistanceTo(me.Position);
-                if (Math.Sign(15f - dist) == 1 && Math.Sign(6f - v.Speed) == 1)
+                int vSt = aiState.ContainsKey(v.Handle) ? (int)aiState[v.Handle] : 0;
+                if (vSt == 0 && Math.Sign(28f - dist) == 1 && Math.Sign(dist - 13f) == 1 && v.IsSirenActive)
                 {
+                    aiState[v.Handle] = 1;
+                    drv.BlockPermanentEvents = true;
+                    Vector3 parkPos = (myCar != null && myCar.Exists())
+                        ? myCar.GetOffsetPosition(new Vector3(1.8f, -9.5f, 0f))
+                        : me.GetOffsetPosition(new Vector3(1.8f, -9.5f, 0f));
+                    float heading = (myCar != null && myCar.Exists()) ? myCar.Heading : me.Heading;
+                    Function.Call(Hash.TASK_VEHICLE_PARK, drv.Handle, v.Handle, parkPos.X, parkPos.Y, parkPos.Z, heading, 1, 14f, true);
+                }
+                else if (vSt != 2 && Math.Sign(14f - dist) == 1 && Math.Sign(5f - v.Speed) == 1)
+                {
+                    aiState[v.Handle] = 2;
                     v.IsSirenActive = false;
                     foreach (Ped occ in v.Occupants)
                     {
                         if (occ != null && occ.Exists() && !occ.IsPlayer)
                         {
+                            aiState[occ.Handle] = 5;
+                            occ.BlockPermanentEvents = true;
                             occ.Task.LeaveVehicle();
-                            occ.Task.FollowToOffsetFromEntity(me, new Vector3(1.8f, -2.2f, 0f), 2.5f, -1, 1.4f, true);
                         }
                     }
                 }
-                else if (Math.Sign(26f - dist) == 1 && Math.Sign(dist - 12f) == 1 && v.IsSirenActive)
-                {
-                    Vector3 parkPos = (myCar != null && myCar.Exists())
-                        ? myCar.GetOffsetPosition(new Vector3(1.8f, -8.5f, 0f))
-                        : me.GetOffsetPosition(new Vector3(1.8f, -8.5f, 0f));
-                    float heading = (myCar != null && myCar.Exists()) ? myCar.Heading : me.Heading;
-                    Function.Call(Hash.TASK_VEHICLE_PARK, drv.Handle, v.Handle, parkPos.X, parkPos.Y, parkPos.Z, heading, 1, 12f, true);
-                }
             }
-            else if (me.IsInVehicle() && me.CurrentVehicle.IsSirenActive)
+            else if (sceneActive && Math.Sign(22f - dist) == 1 && Math.Sign(dist - 4f) == 1)
             {
-                Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, drv.Handle, v.Handle, 27, 1200);
+                Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, drv.Handle, v.Handle, 27, 1400);
             }
         }
 
@@ -120,6 +127,17 @@ public class LSPatrolEnhancement : Script
             int st = aiState.ContainsKey(h) ? (int)aiState[h] : 0;
             int pType = Function.Call< int >(Hash.GET_PED_TYPE, h);
             uint w = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, h);
+
+            if (st == 5)
+            {
+                if (!p.IsInVehicle() && Math.Sign(p.Position.DistanceTo(me.Position) - 4.5f) == 1)
+                {
+                    aiState[h] = 6;
+                    p.Task.FollowToOffsetFromEntity(me, new Vector3(1.8f, -2.0f, 0f), 2.5f, -1, 1.4f, true);
+                }
+                continue;
+            }
+            if (st == 6) continue;
 
             if (pType == 6)
             {
@@ -133,7 +151,7 @@ public class LSPatrolEnhancement : Script
                     Function.Call(Hash.SET_PED_SUFFERS_CRITICAL_HITS, h, false);
                     if (!IsGun(w)) Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x83BF0278, 240, false, true);
                 }
-                else if (!gunThreat)
+                else if (!gunThreat && !p.IsInVehicle())
                 {
                     if (w != 0x3656C8C1 && w != 0xA2719263)
                     {
@@ -147,9 +165,9 @@ public class LSPatrolEnhancement : Script
             if (st == 2) continue;
 
             bool stunned = Function.Call< bool >(Hash.IS_PED_BEING_STUNNED, h, 0);
-            bool aimedAt = me.IsAiming && Function.Call< bool >(Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, h) && Math.Sign(14f - p.Position.DistanceTo(me.Position)) == 1;
+            bool aimedAt = !p.IsInVehicle() && me.IsAiming && Function.Call< bool >(Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, h) && Math.Sign(14f - p.Position.DistanceTo(me.Position)) == 1;
 
-            if (!IsGun(w) && (stunned || (aimedAt && !gunThreat)))
+            if (!p.IsInVehicle() && !IsGun(w) && (stunned || (aimedAt && !gunThreat)))
             {
                 aiState[h] = 2;
                 p.BlockPermanentEvents = true;
@@ -191,3 +209,4 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
+
