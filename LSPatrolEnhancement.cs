@@ -115,7 +115,7 @@ public class LSPatrolEnhancement : Script
         }
 
         if (torchOn && !me.IsInVehicle())
-            Function.Call(Hash.SET_FLASH_LIGHT_ENABLED, me.Handle, true);
+            Function.Call((Hash)0x988DB6FE9B3AC000, me.Handle, true);
 
         if (Math.Sign(nextScan - Game.GameTime) == 1) return;
         nextScan = Game.GameTime + 450;
