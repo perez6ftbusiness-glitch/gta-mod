@@ -314,4 +314,172 @@ public class LSPatrolEnhancement : Script
         }
         else Notification.PostTicker("~y~No vehicle ahead in your lane to pull over.~s~", true);
     }
-    
+        private void AddDept(string label, string code, string unit, PedHash model)
+    {
+        var item = new NativeItem(label, "Switch agency, uniform, and CAD callsign.");
+        item.Activated += (s, e) =>
+        {
+            agency = code; callsign = unit;
+            Game.Player.ChangeModel(new Model(model));
+            if (onDuty) EquipGear();
+            RadioDispatch("CAD UPDATE", "Unit " + callsign + " assigned to " + agency + ".");
+        };
+        deptMenu.Add(item);
+    }
+
+    private void AddCruiser(string label, VehicleHash hash)
+    {
+        var item = new NativeItem(label, "Spawn patrol vehicle in MRPD garage or curbside.");
+        item.Activated += (s, e) =>
+        {
+            if (cruiser != null && cruiser.Exists()) cruiser.Delete();
+            Ped me = Game.Player.Character;
+            Vector3 pos = (me.Position.DistanceTo(mrpdDesk) < 40f) ? mrpdGarage : me.GetOffsetPosition(new Vector3(0f, 5.5f, 0f));
+            cruiser = World.CreateVehicle(new Model(hash), pos, me.Heading);
+            if (cruiser != null && cruiser.Exists())
+            {
+                cruiser.PlaceOnGround(); cruiser.IsPersistent = true;
+                me.SetIntoVehicle(cruiser, VehicleSeat.Driver);
+                RadioDispatch("GARAGE", label + " deployed for " + callsign + ".");
+            }
+        };
+        carMenu.Add(item);
+    }
+
+    private void EquipGear()
+    {
+        Ped me = Game.Player.Character;
+        me.Armor = 100;
+        Function.Call(Hash.SET_PED_AS_COP, me.Handle, true);
+        Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, me.Handle, true);
+        Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x678B81B1, 1, false, false);
+        Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x8BB05FD7, 1, false, false);
+        Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x3656C8C1, 100, false, false);
+        Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, dutyPistol, 120, false, false);
+        if (agency == "SWAT") Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x83BF0278, 240, false, true);
+        Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, 0xA2719263, true);
+        holstered = true;
+    }
+
+    private void ToggleDuty()
+    {
+        onDuty = !onDuty;
+        if (onDuty)
+        {
+            status = "10-8 ON PATROL"; Game.MaxWantedLevel = 0; Game.Player.WantedLevel = 0;
+            EquipGear();
+            RadioDispatch("DISPATCH", callsign + " showing 10-41 and 10-8. Have a safe shift.");
+        }
+        else
+        {
+            status = "10-7 OFF DUTY"; Game.MaxWantedLevel = 5;
+            Function.Call(Hash.SET_PED_AS_COP, Game.Player.Character.Handle, false);
+            Function.Call(Hash.REMOVE_ALL_PED_WEAPONS, Game.Player.Character.Handle, true);
+            RadioDispatch("DISPATCH", callsign + " showing 10-42 off duty.");
+        }
+    }
+
+    private void OnTick(object sender, EventArgs e)
+    {
+        pool.Process();
+        Ped me = Game.Player.Character;
+        if (me == null || !me.Exists()) return;
+
+        bool f10Down = (GetAsyncKeyState(0x79) & 0x8000) != 0;
+        if ((f10Down && !f10WasDown) || Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 171))
+            mainMenu.Visible = !mainMenu.Visible;
+        f10WasDown = f10Down;
+
+        Function.Call(Hash.REQUEST_IPL, "v_int_40");
+        foreach (int dh in allStationDoors)
+            Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
+
+        if (pulledCar != null && pulledCar.Exists() && pulledCar.Driver != null && pulledCar.Driver.Exists() && !pulledCar.Driver.IsDead)
+        {
+            pulledCar.Driver.BlockPermanentEvents = true;
+            if (pulledCar.Driver.IsInVehicle(pulledCar))
+            {
+                if (pulledCar.Speed < 3.5f)
+                    Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, pulledCar.Driver.Handle, pulledCar.Handle, 27, 500);
+            }
+        }
+
+        if (onDuty)
+        {
+            Game.Player.WantedLevel = 0;
+            Function.Call(Hash.SET_PED_AS_COP, me.Handle, true);
+            var cad = new TextElement("~b~[" + agency + " | " + callsign + "]~s~ " + status + " | ~g~XP: " + shiftXP,
+                new PointF(GTA.UI.Screen.Width / 2f, 12f), 0.34f, Color.White, GTA.UI.Font.ChaletLondon, Alignment.Center);
+            cad.Outline = true;
+            cad.Draw();
+        }
+
+        if (me.IsInVehicle() && onDuty)
+        {
+            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 29, true);
+            if (Function.Call< bool >(Hash.IS_DISABLED_CONTROL_JUST_PRESSED, 0, 29)) ToggleEmergencyLights();
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 85) || Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 47)) ToggleSirenAudio();
+            if (Function.Call< bool >(Hash.IS_CONTROL_PRESSED, 0, 86))
+            {
+                if (!hornTriggered)
+                {
+                    if (hornHoldUntil == 0) hornHoldUntil = Game.GameTime + 650;
+                    else if (Math.Sign(Game.GameTime - hornHoldUntil) == 1)
+                    {
+                        hornTriggered = true;
+                        HandleTrafficStop();
+                    }
+                }
+            }
+            else { hornHoldUntil = 0; hornTriggered = false; }
+        }
+
+        if (me.Position.DistanceTo(mrpdDesk) < 25f)
+        {
+            World.DrawMarker(MarkerType.VerticalCylinder, mrpdDesk - new Vector3(0, 0, 1f), Vector3.Zero, Vector3.Zero, new Vector3(1.2f, 1.2f, 0.8f), Color.FromArgb(150, 30, 144, 255));
+            World.DrawMarker(MarkerType.VerticalCylinder, mrpdArmory - new Vector3(0, 0, 1f), Vector3.Zero, Vector3.Zero, new Vector3(1.2f, 1.2f, 0.8f), Color.FromArgb(150, 255, 165, 0));
+            if (me.Position.DistanceTo(mrpdDesk) < 1.6f)
+            {
+                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to Clock In/Out.");
+                if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) ToggleDuty();
+            }
+            if (me.Position.DistanceTo(mrpdArmory) < 1.6f && onDuty)
+            {
+                GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to restock ~y~Armory Gear & Rifle~s~.");
+                if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51))
+                {
+                    EquipGear();
+                    Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x83BF0278, 240, false, false);
+                    RadioDispatch("ARMORY", "Duty belt, armor, and Carbine Rifle signed out.");
+                }
+            }
+        }
+
+        if (!me.IsInVehicle() && onDuty)
+        {
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 36))
+            {
+                tapCount = (Math.Sign(tapTimer - Game.GameTime) == 1) ? tapCount + 1 : 1;
+                tapTimer = Game.GameTime + 420;
+                if (tapCount == 2)
+                {
+                    tapCount = 0;
+                    Function.Call(Hash.REQUEST_ANIM_DICT, "reaction@intimidation@cop@unarmed");
+                    me.Task.PlayAnimation("reaction@intimidation@cop@unarmed", "intro", 8f, 650, AnimationFlags.UpperBodyOnly);
+                    uint cur = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, me.Handle);
+                    holstered = (cur != 0xA2719263);
+                    Function.Call(Hash.SET_CURRENT_PED_WEAPON, me.Handle, holstered ? 0xA2719263 : dutyPistol, true);
+                }
+            }
+            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 47))
+            {
+                torchOn = !torchOn;
+                uint w = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, me.Handle);
+                if (w == 0xA2719263) Function.Call(Hash.GIVE_WEAPON_TO_PED, me.Handle, 0x8BB05FD7, 1, false, true);
+                else Function.Call(Hash.GIVE_WEAPON_COMPONENT_TO_PED, me.Handle, w, 0x359B7AAE);
+            }
+            if (torchOn) Function.Call((Hash)0x988DB6FE9B3AC000, me.Handle, true);
+        }
+    }
+}
+
