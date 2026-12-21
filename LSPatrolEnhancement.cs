@@ -403,32 +403,43 @@ public class LSPatrolEnhancement : Script
     {
         return w != 0xA2719263 && w != 0x3656C8C1 && w != 0x678B81B1 && w != 0x958A4A8F && w != 0x4E875F73 && w != 0xF9DCBF2D;
     }
+        private int mrpdArriveTime = 0;
+
     private void UpdateStationAndMarkers(Ped me)
     {
-        if (me.Position.DistanceTo(mrpdCenter) > 65f) { interiorLoaded = false; return; }
+        if (me.Position.DistanceTo(mrpdCenter) > 55f)
+        {
+            interiorLoaded = false;
+            mrpdArriveTime = 0;
+            return;
+        }
 
         if (!interiorLoaded)
         {
             interiorLoaded = true;
-            Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            int interior = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, mrpdCenter.X, mrpdCenter.Y, mrpdCenter.Z);
-            if (interior != 0) Function.Call(Hash.SET_INTERIOR_ACTIVE, interior, true);
-            foreach (int dh in copDoors)
-                Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
+            mrpdArriveTime = Game.GameTime + 3000;
+            return;
         }
+
+        if (Game.GameTime < mrpdArriveTime) return;
 
         if (!stationReady || stationStaff.Count == 0 || !stationStaff[0].Exists())
         {
             stationReady = true;
             stationStaff.Clear();
-            AddStaff("s_m_y_atocop", new Vector3(441.2f, -978.9f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
-            AddStaff("s_m_y_atocop", new Vector3(448.6f, -973.2f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
-            AddStaff("s_f_y_cop_01", new Vector3(453.2f, -980.1f, 30.7f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
-            AddStaff("s_m_y_atosher", new Vector3(447.2f, -988.5f, 30.7f), 270f, "WORLD_HUMAN_COP_IDLES", false);
-            AddStaff("s_m_y_atocop", new Vector3(461.5f, -989.2f, 24.9f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
-            AddStaff("s_m_y_prisoner_01", new Vector3(460.2f, -994.3f, 24.9f), 270f, "WORLD_HUMAN_STAND_IMPATIENT", true);
+            try
+            {
+                AddStaff("s_m_y_atocop", new Vector3(441.2f, -978.9f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
+                AddStaff("s_m_y_atocop", new Vector3(448.6f, -973.2f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
+                AddStaff("s_f_y_cop_01", new Vector3(453.2f, -980.1f, 30.7f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
+                AddStaff("s_m_y_atosher", new Vector3(447.2f, -988.5f, 30.7f), 270f, "WORLD_HUMAN_COP_IDLES", false);
+                AddStaff("s_m_y_atocop", new Vector3(461.5f, -989.2f, 24.9f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
+                AddStaff("s_m_y_prisoner_01", new Vector3(460.2f, -994.3f, 24.9f), 270f, "WORLD_HUMAN_STAND_IMPATIENT", true);
+            }
+            catch { }
         }
     }
+
 
     private void DrawStationMarkers(Ped me)
     {
