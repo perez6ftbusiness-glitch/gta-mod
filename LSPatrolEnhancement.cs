@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -11,6 +12,9 @@ using LemonUI.Menus;
 
 public class LSPatrolEnhancement : Script
 {
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
     private ObjectPool pool = new ObjectPool();
     private NativeMenu mainMenu = new NativeMenu("LSPD CAD & STATION", "BACKUP, LOCKER, ARMORY & FLEET");
     private NativeMenu backupMenu = new NativeMenu("DISPATCH BACKUP", "UNITS, TRANSPORT, TOW, AIR & EMS");
@@ -47,7 +51,6 @@ public class LSPatrolEnhancement : Script
         SetupMenus();
         Tick += OnTick;
     }
-
     private void SetupMenus()
     {
         pool.Add(mainMenu);
@@ -89,14 +92,12 @@ public class LSPatrolEnhancement : Script
         AddLockerBtn("Spawn Standard LSPD Partner", () => SpawnPartner("s_m_y_cop_01", false, false));
         AddLockerBtn("Spawn K9 Police Dog Partner", () => SpawnPartner("a_c_rottweiler", true, false));
         AddLockerBtn("Dismiss Partner", () => { if (partnerPed != null && partnerPed.Exists()) partnerPed.Delete(); partnerPed = null; });
-
         AddArmoryBtn("Equip Full Duty Belt + Rifle + 100% Armor", 0, 0);
         AddArmoryBtn("Combat Pistol (9mm Duty Sidearm)", 0x5EF9FEC4, 180);
         AddArmoryBtn("Stun Gun (X26 Taser)", 0x3656C8C1, 100);
         AddArmoryBtn("Carbine Rifle (M4 Patrol Rifle)", 0x83BF0278, 300);
         AddArmoryBtn("Pump Shotgun", 0x1D073A89, 80);
         AddArmoryBtn("Nightstick & Duty Flashlight", 0x678B81B1, 1);
-
         AddFleetBtn("LSPD Stanier Cruiser", "police");
         AddFleetBtn("LSPD Buffalo Interceptor", "police2");
         AddFleetBtn("LSPD Torrence Interceptor", "police3");
@@ -113,10 +114,10 @@ public class LSPatrolEnhancement : Script
             Vehicle v = Game.Player.Character.IsInVehicle() ? Game.Player.Character.CurrentVehicle : deptCar;
             if (v != null && v.Exists())
             {
-                int count = Function.Call< int >(Hash.GET_VEHICLE_LIVERY_COUNT, v.Handle);
+                int count = Function.Call<int>(Hash.GET_VEHICLE_LIVERY_COUNT, v.Handle);
                 if (count > 0)
                 {
-                    int cur = Function.Call< int >(Hash.GET_VEHICLE_LIVERY, v.Handle);
+                    int cur = Function.Call<int>(Hash.GET_VEHICLE_LIVERY, v.Handle);
                     int next = (cur + 1) % count;
                     Function.Call(Hash.SET_VEHICLE_LIVERY, v.Handle, next);
                     Notification.PostTicker("~b~[Fleet Garage]~s~ Livery #" + (next + 1) + " applied.", true);
@@ -125,6 +126,7 @@ public class LSPatrolEnhancement : Script
         };
         garageMenu.Add(itemLiv);
     }
+
     private void AddBackupBtn(string title, string desc, string vModel, string pModel, string role)
     {
         var item = new NativeItem(title, desc);
@@ -138,7 +140,6 @@ public class LSPatrolEnhancement : Script
         item.Activated += (s, e) => act();
         lockerMenu.Add(item);
     }
-
     private void AddArmoryBtn(string title, uint wep, int ammo)
     {
         var item = new NativeItem(title, "Sign out from MRPD Armory.");
@@ -215,7 +216,6 @@ public class LSPatrolEnhancement : Script
         ApplyUniform(me);
         Notification.PostTicker("~b~[Locker Room]~s~ Custom MP Uniform #" + (uniformPreset + 1) + " equipped!", true);
     }
-
     private void ApplyUniform(Ped p)
     {
         if (p == null || !p.Exists()) return;
@@ -251,6 +251,7 @@ public class LSPatrolEnhancement : Script
         if (hatId < 0) Function.Call(Hash.CLEAR_PED_PROP, h, 0);
         else Function.Call(Hash.SET_PED_PROP_INDEX, h, 0, hatId, 0, true);
     }
+
     private void SpawnPartner(string modelName, bool isK9, bool isEupMp)
     {
         if (partnerPed != null && partnerPed.Exists()) partnerPed.Delete();
@@ -285,7 +286,6 @@ public class LSPatrolEnhancement : Script
             Notification.PostTicker(isK9 ? "~b~[K9 Unit]~s~ Police K9 partner deployed!" : "~b~[Partner]~s~ Uniformed partner reporting for duty!", true);
         }
     }
-
     private void SpawnBackupUnit(string label, string vModel, string pModel, string role)
     {
         try
@@ -296,8 +296,8 @@ public class LSPatrolEnhancement : Script
             {
                 OutputArgument outPos = new OutputArgument();
                 OutputArgument outHead = new OutputArgument();
-                if (Function.Call< bool >(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING, spawnPos.X, spawnPos.Y, spawnPos.Z, outPos, outHead, 1, 3.0f, 0))
-                    spawnPos = outPos.GetResult< Vector3 >();
+                if (Function.Call<bool>(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING, spawnPos.X, spawnPos.Y, spawnPos.Z, outPos, outHead, 1, 3.0f, 0))
+                    spawnPos = outPos.GetResult<Vector3>();
             }
 
             Model vm = new Model(vModel);
@@ -411,7 +411,7 @@ public class LSPatrolEnhancement : Script
         {
             interiorLoaded = true;
             Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            int interior = Function.Call< int >(Hash.GET_INTERIOR_AT_COORDS, mrpdCenter.X, mrpdCenter.Y, mrpdCenter.Z);
+            int interior = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, mrpdCenter.X, mrpdCenter.Y, mrpdCenter.Z);
             if (interior != 0) Function.Call(Hash.SET_INTERIOR_ACTIVE, interior, true);
             foreach (int dh in copDoors)
                 Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
@@ -442,17 +442,17 @@ public class LSPatrolEnhancement : Script
         if (me.Position.DistanceTo(lockerSpot) < 1.6f)
         {
             GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~p~Locker Room & Partner Menu~s~.");
-            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) lockerMenu.Visible = true;
+            if (Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) lockerMenu.Visible = true;
         }
         else if (me.Position.DistanceTo(armorySpot) < 1.6f)
         {
             GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~y~MRPD Armory~s~.");
-            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) armoryMenu.Visible = true;
+            if (Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) armoryMenu.Visible = true;
         }
         else if (me.Position.DistanceTo(garageSpot) < 2.2f)
         {
             GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~g~Fleet Garage & Liveries~s~.");
-            if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) garageMenu.Visible = true;
+            if (Function.Call<bool>(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) garageMenu.Visible = true;
         }
         else if (me.Position.DistanceTo(jailSpot) < 2.0f)
         {
@@ -555,7 +555,7 @@ public class LSPatrolEnhancement : Script
             {
                 foreach (Ped cuffed in World.GetNearbyPeds(bp, 25f))
                 {
-                    if (cuffed != null && cuffed.Exists() && !cuffed.IsPlayer && !ownedEntities.Contains(cuffed.Handle) && Function.Call< bool >(Hash.IS_PED_CUFFED, cuffed.Handle))
+                    if (cuffed != null && cuffed.Exists() && !cuffed.IsPlayer && !ownedEntities.Contains(cuffed.Handle) && Function.Call<bool>(Hash.IS_PED_CUFFED, cuffed.Handle))
                     {
                         cuffed.SetIntoVehicle(bv, VehicleSeat.LeftRear);
                         Notification.PostTicker("~b~[Transport Unit]~s~ Prisoner loaded into transport van!", true);
@@ -600,7 +600,7 @@ public class LSPatrolEnhancement : Script
                 bp.Task.FollowToOffsetFromEntity(me, new Vector3(2.0f, -2.5f, 0f), 2.2f, -1, 1.5f, true);
         }
     }
-        private void OnTick(object sender, EventArgs e)
+    private void OnTick(object sender, EventArgs e)
     {
         pool.Process();
         Ped me = Game.Player.Character;
@@ -612,8 +612,139 @@ public class LSPatrolEnhancement : Script
             Notification.PostTicker("~b~[MRPD + Tactical Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
         }
 
-                bool f7Down = Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, 168) || Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 0, 168);
+        bool f7Down = ((GetAsyncKeyState(0x76) & 0x8000) != 0) || Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, 168) || Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 0, 168);
+        if (f7Down && !f7WasDown) mainMenu.Visible = !mainMenu.Visible;
+        f7WasDown = f7Down;
 
+        if (pool.AreAnyVisible)
+            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 80, true);
+
+        DrawStationMarkers(me);
+
+        if (Math.Sign(nextScan - Game.GameTime) == 1) return;
+        nextScan = Game.GameTime + 450;
+
+        UpdateStationAndMarkers(me);
+        UpdatePartnerAndBackup(me);
+
+        Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
+        bool lightsOn = myCar != null && myCar.Exists() && myCar.IsSirenActive;
+        bool gunThreat = false;
+        Vector3 threatPos = me.Position;
+
+        foreach (Vehicle v in World.GetNearbyVehicles(me, 55f))
+        {
+            if (v == null || !v.Exists() || v == myCar || ownedEntities.Contains(v.Handle)) continue;
+            Ped drv = v.Driver;
+            if (drv == null || !drv.Exists() || drv.IsPlayer) continue;
+            int drvType = Function.Call<int>(Hash.GET_PED_TYPE, drv.Handle);
+            bool isAmb = v.Model.Hash == unchecked((int)0x45D566D0);
+            if ((drvType == 6 || isAmb) && v.IsSirenActive)
+            {
+                foreach (Ped occ in v.Occupants)
+                    if (occ != null && occ.Exists() && !occ.IsPlayer) occ.Delete();
+                v.Delete();
+                continue;
+            }
+            if (lightsOn && drvType != 6 && v.Position.DistanceTo(me.Position) > 5f && v.Position.DistanceTo(me.Position) < 22f)
+                Function.Call(Hash.TASK_VEHICLE_TEMP_ACTION, drv.Handle, v.Handle, 27, 1100);
+        }
+
+        Ped[] peds = World.GetNearbyPeds(me, 75f);
+        foreach (Ped p in peds)
+        {
+            if (p == null || !p.Exists() || p.IsDead || p.IsPlayer || ownedEntities.Contains(p.Handle)) continue;
+            int pType = Function.Call<int>(Hash.GET_PED_TYPE, p.Handle);
+            uint wep = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, p.Handle);
+            if (pType != 6 && IsGun(wep) && (p.IsInCombat || p.IsShooting))
+            {
+                gunThreat = true;
+                threatPos = p.Position;
+            }
+        }
+
+        foreach (Ped p in peds)
+        {
+            if (p == null || !p.Exists() || p.IsDead || p.IsPlayer || ownedEntities.Contains(p.Handle)) continue;
+            int h = p.Handle;
+            int st = aiState.ContainsKey(h) ? (int)aiState[h] : 0;
+            int pType = Function.Call<int>(Hash.GET_PED_TYPE, h);
+            uint w = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, h);
+
+            if (pType == 6)
+            {
+                int mh = p.Model.Hash;
+                if (mh == unchecked((int)0x5E3DA4A4) || mh == unchecked((int)0xB144F9B9))
+                {
+                    UpgradeAmbientCop(p);
+                    continue;
+                }
+                Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, h, 46, false);
+                Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, h, 0, true);
+                Function.Call(Hash.SET_PED_COMBAT_MOVEMENT, h, 2);
+                if (st != 7)
+                {
+                    aiState[h] = 7;
+                    p.Armor = 100;
+                    if (IsSwat(p))
+                    {
+                        Function.Call(Hash.SET_PED_ACCURACY, h, 65);
+                        if (!IsGun(w)) Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x83BF0278, 240, false, true);
+                    }
+                    else
+                    {
+                        Function.Call(Hash.SET_PED_ACCURACY, h, 45);
+                        if (!gunThreat && !p.IsInVehicle())
+                            Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x3656C8C1, 100, false, true);
+                    }
+                }
+                else if (gunThreat && !IsGun(w))
+                    Function.Call(Hash.GIVE_WEAPON_TO_PED, h, 0x5EF9FEC4, 120, false, true);
+                continue;
+            }
+
+            if (st == 2) continue;
+            bool stunned = Function.Call<bool>(Hash.IS_PED_BEING_STUNNED, h, 0);
+            bool aimedAt = !p.IsInVehicle() && me.IsAiming && Function.Call<bool>(Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, h) && p.Position.DistanceTo(me.Position) < 14f;
+            if (!p.IsInVehicle() && !IsGun(w) && (stunned || (aimedAt && !gunThreat)))
+            {
+                aiState[h] = 2; p.IsPersistent = true; p.BlockPermanentEvents = true; p.Task.ClearAll();
+                Function.Call(Hash.REQUEST_ANIM_DICT, "random@arrests@busted");
+                p.Task.PlayAnimation("random@arrests@busted", "idle_a", 8f, -1, AnimationFlags.Loop);
+                continue;
+            }
+            if (IsGun(w))
+            {
+                Function.Call(Hash.SET_PED_ACCURACY, h, 30);
+                Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, h, 0, true);
+                Function.Call(Hash.SET_PED_COMBAT_MOVEMENT, h, 2);
+                continue;
+            }
+            if (gunThreat && p.Position.DistanceTo(threatPos) < 35f && !p.IsInVehicle())
+            {
+                if (st != 1) { aiState[h] = 1; p.BlockPermanentEvents = true; p.Task.ClearAll(); Function.Call(Hash.TASK_COWER, h, -1); }
+            }
+            else if (st == 1)
+            {
+                aiState[h] = 0; p.BlockPermanentEvents = false; p.Task.ClearAll(); Function.Call(Hash.TASK_WANDER_STANDARD, h, 10f, 10);
+            }
+            else Function.Call(Hash.SET_PED_FLEE_ATTRIBUTES, h, 0, false);
+        }
+    }
+}
+    private void OnTick(object sender, EventArgs e)
+    {
+        pool.Process();
+        Ped me = Game.Player.Character;
+        if (me == null || !me.Exists()) return;
+
+        if (!announced)
+        {
+            announced = true;
+            Notification.PostTicker("~b~[MRPD + Tactical Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
+        }
+
+        bool f7Down = ((GetAsyncKeyState(0x76) & 0x8000) != 0) || Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, 168) || Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 0, 168);
         if (f7Down && !f7WasDown) mainMenu.Visible = !mainMenu.Visible;
         f7WasDown = f7Down;
 
