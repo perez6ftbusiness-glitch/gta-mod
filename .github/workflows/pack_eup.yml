@@ -54,8 +54,11 @@ jobs:
               {
                   foreach (var file in Directory.GetFiles(localPath))
                   {
+                      string name = Path.GetFileName(file);
+                      bool compress = !name.EndsWith(".rpf", StringComparison.OrdinalIgnoreCase);
                       byte[] data = File.ReadAllBytes(file);
-                      RpfFile.CreateFile(dir, Path.GetFileName(file), data, true);
+                      RpfFile.CreateFile(dir, name, data, compress);
+                      GC.Collect();
                   }
                   foreach (var sub in Directory.GetDirectories(localPath))
                   {
