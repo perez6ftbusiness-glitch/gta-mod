@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -32,46 +30,54 @@ namespace PatrolBackup
             public int Slot;
         }
 
+        class LicenseData
+        {
+            public string Name;
+            public string Dob;
+            public string Exp;
+            public string Plate;
+            public bool Wanted;
+        }
+
         const int MaxUnits = 4;
         const int EnRouteTimeoutMs = 90000;
         const int ExitCarTimeoutMs = 6500;
         const int EnterCarWarpMs = 10000;
         const int LeaveTimeoutMs = 40000;
 
-        // Mission Row Police Station clock-in point
         static readonly Vector3 StationPos = new Vector3(441.0f, -982.0f, 30.68f);
-        const float StationClockInRadius = 18f;
+        const float StationClockInRadius = 22f;
 
         readonly ObjectPool pool = new ObjectPool();
-        readonly NativeMenu menu = new NativeMenu("PATROL", "Duty & Backup");
+        readonly NativeMenu menu = new NativeMenu("PATROL", "Duty, Backup & Stops");
         readonly List<Unit> units = new List<Unit>();
+        readonly Dictionary<int, LicenseData> licenseCache = new Dictionary<int, LicenseData>();
+        readonly Random rng = new Random();
+
         Blip stationBlip;
 
         public bool IsOnDuty;
         public string Callsign = "SAM-44";
         public string Rank = "Officer";
         public int Xp = 0;
-        public int Bank = 0;
+        public int Cash = 0;
+        public int Bank = 929;
+        public int TrafficStopsDone = 0;
+        public int TrafficStopGoal = 3;
         public string OfficerStatus = "10-42 Off Duty";
         public string DispatchMessage = "";
         public int DispatchMessageUntil = 0;
         public DateTime ShiftStartUtc = DateTime.UtcNow;
 
+        // Active suspect / ID card overlay
+        Ped activePed;
+        bool showLicenseCard;
+        LicenseData shownLicense;
+        int licenseCardUntil;
+        int friskResultUntil;
+        string friskResultText = "";
+
         string savePath;
-        int audioWarnLogged = 0;
-
-        System.Media.SoundPlayer currentSoundPlayer;
-        MemoryStream currentSoundStream;
-
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-        static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
-
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-        static extern int mciSendString(string command, StringBuilder returnString, int returnLength, IntPtr hwndCallback);
-
-        const uint SND_ASYNC = 0x0001;
-        const uint SND_NODEFAULT = 0x0002;
-        const uint SND_FILENAME = 0x00020000;
 
         public BackupScript()
         {
@@ -88,6 +94,11 @@ namespace PatrolBackup
             var follow = new NativeItem("Officers follow me", "Walk behind you in formation.");
             var hold = new NativeItem("Officers hold here", "Hold current position.");
             var cancel = new NativeItem("Cancel backup", "All units return to patrol.");
+            var trafficStop = new NativeItem("Traffic Stop Nearest Vehicle", "Pull over the nearest vehicle.");
+            var askId = new NativeItem("Ask ID (Nearest Ped)", "Check driver license / ID card.");
+            var frisk = new NativeItem("Frisk Subject", "Frisk nearest ped for weapons.");
+            var cuff = new NativeItem("Cuff / Arrest Subject", "Detain subject (+XP / Cash).");
+            var release = new NativeItem("Release Subject", "Release current subject.");
 
             clockIn.Activated += (s, e) => { menu.Visible = false; ClockIn(); };
             clockOut.Activated += (s, e) => { menu.Visible = false; ClockOut(); };
@@ -96,6 +107,11 @@ namespace PatrolBackup
             follow.Activated += (s, e) => { menu.Visible = false; SetFollow(true); };
             hold.Activated += (s, e) => { menu.Visible = false; SetFollow(false); };
             cancel.Activated += (s, e) => { menu.Visible = false; DismissAll(); };
+            trafficStop.Activated += (s, e) => { menu.Visible = false; DoTrafficStop(); };
+            askId.Activated += (s, e) => { menu.Visible = false; DoAskId(); };
+            frisk.Activated += (s, e) => { menu.Visible = false; DoFrisk(); };
+            cuff.Activated += (s, e) => { menu.Visible = false; DoCuff(); };
+            release.Activated += (s, e) => { menu.Visible = false; DoRelease(); };
 
             menu.Add(clockIn);
             menu.Add(clockOut);
@@ -104,6 +120,11 @@ namespace PatrolBackup
             menu.Add(follow);
             menu.Add(hold);
             menu.Add(cancel);
+            menu.Add(trafficStop);
+            menu.Add(askId);
+            menu.Add(frisk);
+            menu.Add(cuff);
+            menu.Add(release);
             pool.Add(menu);
 
             Tick += OnTick;
@@ -123,6 +144,8 @@ namespace PatrolBackup
                 Say("PatrolBackup loaded - go to Mission Row PD to clock in (F10)");
             }
         }
+
+        // ---------- save/load ----------
 
         void LoadDuty()
         {
@@ -153,6 +176,8 @@ namespace PatrolBackup
             catch { }
         }
 
+        // ---------- station / duty ----------
+
         void EnsureStationBlip(bool show)
         {
             try
@@ -165,15 +190,12 @@ namespace PatrolBackup
                         stationBlip.Name = "Clock In - Mission Row PD";
                         stationBlip.Color = BlipColor.Yellow;
                         stationBlip.IsShortRange = false;
-                        stationBlip.ShowRoute = false;
                     }
                 }
                 else
                 {
                     if (stationBlip != null && stationBlip.Exists())
-                    {
                         stationBlip.Delete();
-                    }
                     stationBlip = null;
                 }
             }
@@ -196,14 +218,14 @@ namespace PatrolBackup
             if (IsOnDuty)
             {
                 OfficerStatus = "In Service";
-                PlayRadioAudio(null);
+                PlayRadioBeeps();
                 PushDispatch("Dispatch: " + Callsign + ", you are already 10-8.", 3500);
                 return;
             }
 
             if (!IsAtStation())
             {
-                PlayRadioAudio(null);
+                PlayRadioBeeps();
                 EnsureStationBlip(true);
                 PushDispatch("Dispatch: Go to Mission Row Police Station to clock in.", 4500);
                 Say("Go to Mission Row Police Station to clock in.");
@@ -219,7 +241,7 @@ namespace PatrolBackup
             ApplyCopStatus(true);
             GiveDutyGear();
 
-            PlayRadioAudio("clock_in");
+            PlayRadioBeeps();
             PushDispatch("Dispatch: " + Callsign + ", show me 10-41. You are now In Service.", 4500);
         }
 
@@ -227,7 +249,7 @@ namespace PatrolBackup
         {
             if (!IsOnDuty)
             {
-                PlayRadioAudio(null);
+                PlayRadioBeeps();
                 PushDispatch("Dispatch: " + Callsign + ", you are already 10-42.", 3500);
                 return;
             }
@@ -238,9 +260,10 @@ namespace PatrolBackup
 
             ApplyCopStatus(false);
             if (units.Count > 0) DismissAllInternal();
+            ClearActivePed();
 
             EnsureStationBlip(true);
-            PlayRadioAudio("clock_out");
+            PlayRadioBeeps();
             PushDispatch("Dispatch: " + Callsign + ", 10-42. Off duty.", 4500);
         }
 
@@ -285,6 +308,8 @@ namespace PatrolBackup
             catch { }
         }
 
+        // ---------- input ----------
+
         void HookKeys()
         {
             try
@@ -295,10 +320,7 @@ namespace PatrolBackup
                 Delegate d = Delegate.CreateDelegate(ev.EventHandlerType, this, handler);
                 ev.AddEventHandler(this, d);
             }
-            catch (Exception ex)
-            {
-                Say("PatrolBackup: key hook failed - " + ex.Message);
-            }
+            catch { }
         }
 
         void OnKeyDown(object sender, EventArgs e)
@@ -311,6 +333,8 @@ namespace PatrolBackup
         {
             menu.Visible = !menu.Visible;
         }
+
+        // ---------- backup ----------
 
         bool FindCurbsideParking(Vector3 scene, int slot, out Vector3 parkSpot, out float parkHeading)
         {
@@ -335,15 +359,11 @@ namespace PatrolBackup
             Vector3 forward = new Vector3((float)(-Math.Sin(rad)), (float)(Math.Cos(rad)), 0f);
             Vector3 right = new Vector3((float)(Math.Cos(rad)), (float)(Math.Sin(rad)), 0f);
 
-            float along = ((slot % 2 == 0) ? 1f : -1f) * (2.5f + (slot / 2) * 7.5f);
-            float curbSide = (slot % 2 == 0) ? 3.6f : -3.6f;
+            // Much closer to player now, staggered gently
+            float along = ((slot % 2 == 0) ? 1f : -1f) * (1.5f + (slot / 2) * 4.0f);
+            float curbSide = (slot % 2 == 0) ? 2.4f : -2.4f;
 
-            Vector3 guess = roadNode + forward * along + right * curbSide;
-            Vector3 sidewalk = World.GetNextPositionOnSidewalk(guess);
-            if (sidewalk != Vector3.Zero)
-                guess = sidewalk;
-
-            Vector3 spot = guess - right * (curbSide > 0 ? 0.9f : -0.9f);
+            Vector3 spot = roadNode + forward * along + right * curbSide;
 
             World.GetGroundHeight(spot, out float ground);
             if (ground > 0f) spot.Z = ground;
@@ -373,11 +393,11 @@ namespace PatrolBackup
 
             if (!FindCurbsideParking(scene, slot, out Vector3 parkSpot, out float parkHeading))
             {
-                PushDispatch("Dispatch: No suitable curbside spot found.", 3000);
+                PushDispatch("Dispatch: No suitable parking spot found.", 3000);
                 return;
             }
 
-            Vector3 spawn = World.GetNextPositionOnStreet(scene.Around(120f + slot * 25f));
+            Vector3 spawn = World.GetNextPositionOnStreet(scene.Around(110f + slot * 20f));
             if (spawn == Vector3.Zero)
             {
                 PushDispatch("Dispatch: No road found for unit.", 3000);
@@ -441,7 +461,7 @@ namespace PatrolBackup
             blip.Color = BlipColor.Blue;
             blip.Name = "Backup";
 
-            Vector3 post = ComputePostNearParking(parkSpot, slot);
+            Vector3 post = ComputePostAroundPlayer(slot);
             parkHeading = NormalizeHeading(parkHeading);
 
             int driveStyle = 786603;
@@ -465,20 +485,25 @@ namespace PatrolBackup
             });
 
             OfficerStatus = code3 ? "Priority Response" : "In Service";
-            PlayRadioAudio(code3 ? "code3" : "code2");
+            PlayRadioBeeps();
             PushDispatch(code3
                 ? "Dispatch: Code 3 backup en route to your location."
                 : "Dispatch: Code 2 backup en route to your location.", 4000);
         }
 
-        Vector3 ComputePostNearParking(Vector3 parkSpot, int slot)
+        // Spaced ring right around where the player is standing
+        Vector3 ComputePostAroundPlayer(int slot)
         {
-            Vector3 post = parkSpot + new Vector3(
-                (slot % 2 == 0 ? 2.2f : -2.2f),
-                (slot >= 2 ? -2.0f : 2.0f), 0f);
+            Ped player = Game.Player.Character;
+            Vector3 center = (player != null && player.Exists()) ? player.Position : Vector3.Zero;
 
-            Vector3 side = World.GetNextPositionOnSidewalk(post);
-            if (side != Vector3.Zero) post = side;
+            double angle = slot * (Math.PI / 2.0) + Math.PI / 4.0;
+            float radius = 2.6f;
+
+            Vector3 post = center + new Vector3(
+                (float)Math.Cos(angle) * radius,
+                (float)Math.Sin(angle) * radius,
+                0f);
 
             World.GetGroundHeight(post, out float ground);
             if (ground > 0f) post.Z = ground;
@@ -511,8 +536,8 @@ namespace PatrolBackup
                 if (follow)
                 {
                     u.State = UnitState.Following;
-                    float side = (i % 2 == 0) ? -1.7f : 1.7f;
-                    float back = -2.1f - (i * 1.3f);
+                    float side = (i % 2 == 0) ? -1.5f : 1.5f;
+                    float back = -2.0f - (i * 1.2f);
                     Function.Call(Hash.TASK_FOLLOW_TO_OFFSET_OF_ENTITY,
                         u.Officer.Handle, player.Handle, side, back, 0f, 1.4f, -1, 2.2f, true);
                 }
@@ -558,6 +583,270 @@ namespace PatrolBackup
             }
         }
 
+        // ---------- traffic stop & ped interaction ----------
+
+        Vehicle FindNearestVehicle()
+        {
+            try
+            {
+                Ped player = Game.Player.Character;
+                if (player == null || !player.Exists()) return null;
+
+                Vehicle[] vehs = World.GetNearbyVehicles(player.Position, 35f);
+                Vehicle best = null;
+                float bestDist = float.MaxValue;
+
+                foreach (Vehicle v in vehs)
+                {
+                    if (v == null || !v.Exists()) continue;
+                    if (v == player.CurrentVehicle) continue;
+
+                    bool isBackupCar = false;
+                    foreach (Unit u in units)
+                    {
+                        if (u.Car == v) { isBackupCar = true; break; }
+                    }
+                    if (isBackupCar) continue;
+
+                    Ped driver = v.Driver;
+                    if (driver == null || !driver.Exists() || driver.IsPlayer) continue;
+
+                    float d = v.Position.DistanceTo(player.Position);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        best = v;
+                    }
+                }
+                return best;
+            }
+            catch { return null; }
+        }
+
+        void DoTrafficStop()
+        {
+            if (!IsOnDuty)
+            {
+                Say("Clock in first.");
+                return;
+            }
+
+            Vehicle v = FindNearestVehicle();
+            if (v == null)
+            {
+                Say("No vehicle nearby to stop.");
+                return;
+            }
+
+            Ped driver = v.Driver;
+            if (driver == null || !driver.Exists()) return;
+
+            v.IsPersistent = true;
+            driver.IsPersistent = true;
+            driver.BlockPermanentEvents = true;
+            driver.AlwaysKeepTask = true;
+            Function.Call(Hash.CLEAR_PED_TASKS, driver.Handle);
+
+            // Pull to the right shoulder / stop
+            Vector3 forward = v.ForwardVector;
+            Vector3 right = v.RightVector;
+            Vector3 stopSpot = v.Position + right * 4.5f + forward * 6f;
+            World.GetGroundHeight(stopSpot, out float ground);
+            if (ground > 0f) stopSpot.Z = ground;
+
+            Function.Call(Hash.TASK_VEHICLE_PARK,
+                driver.Handle, v.Handle,
+                stopSpot.X, stopSpot.Y, stopSpot.Z,
+                v.Heading, 1, 18f, true);
+
+            activePed = driver;
+
+            TrafficStopsDone++;
+            Xp += 25;
+            Cash += 150;
+            OfficerStatus = "On Location";
+            SaveDuty();
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: Traffic stop initiated. " + Callsign + " on location.", 4000);
+        }
+
+        Ped FindNearestPed()
+        {
+            try
+            {
+                Ped player = Game.Player.Character;
+                if (player == null || !player.Exists()) return null;
+
+                if (activePed != null && activePed.Exists() && !activePed.IsDead
+                    && activePed.Position.DistanceTo(player.Position) < 12f)
+                    return activePed;
+
+                Ped[] peds = World.GetNearbyPeds(player.Position, 8f);
+                Ped best = null;
+                float bestDist = float.MaxValue;
+
+                foreach (Ped p in peds)
+                {
+                    if (p == null || !p.Exists() || p.IsDead || p == player) continue;
+                    if (p.IsInVehicle()) continue;
+
+                    bool isBackup = false;
+                    foreach (Unit u in units)
+                    {
+                        if (u.Officer == p) { isBackup = true; break; }
+                    }
+                    if (isBackup) continue;
+
+                    float d = p.Position.DistanceTo(player.Position);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        best = p;
+                    }
+                }
+                return best;
+            }
+            catch { return null; }
+        }
+
+        LicenseData GetOrCreateLicense(Ped p)
+        {
+            if (p == null || !p.Exists()) return null;
+
+            LicenseData lic;
+            if (licenseCache.TryGetValue(p.Handle, out lic))
+                return lic;
+
+            string[] first = { "Johnny", "Marcus", "Tina", "Sarah", "David", "Elena", "Trevor", "Aria", "Kevin", "Monica" };
+            string[] last = { "Carter", "Venito", "Miller", "Reyes", "Brooks", "Stone", "Hale", "Vance", "Lopez", "Foster" };
+
+            int y1 = 1988 + rng.Next(0, 20);
+            int m1 = 1 + rng.Next(0, 12);
+            int d1 = 1 + rng.Next(0, 28);
+
+            int y2 = 2026 + rng.Next(0, 4);
+            int m2 = 1 + rng.Next(0, 12);
+            int d2 = 1 + rng.Next(0, 28);
+
+            lic = new LicenseData
+            {
+                Name = first[rng.Next(first.Length)] + " " + last[rng.Next(last.Length)],
+                Dob = y1.ToString("0000") + "-" + m1.ToString("00") + "-" + d1.ToString("00"),
+                Exp = y2.ToString("0000") + "-" + m2.ToString("00") + "-" + d2.ToString("00"),
+                Plate = "SA" + rng.Next(10000, 99999),
+                Wanted = rng.Next(0, 100) < 25
+            };
+
+            licenseCache[p.Handle] = lic;
+            return lic;
+        }
+
+        void DoAskId()
+        {
+            if (!IsOnDuty) { Say("Clock in first."); return; }
+
+            Ped p = FindNearestPed();
+            if (p == null) { Say("No pedestrian nearby."); return; }
+
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            p.AlwaysKeepTask = true;
+
+            Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+            Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, p.Handle, Game.Player.Character.Handle, 1500);
+
+            LicenseData lic = GetOrCreateLicense(p);
+            shownLicense = lic;
+            showLicenseCard = true;
+            licenseCardUntil = Game.GameTime + 9000;
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: ID check on " + lic.Name + ".", 3500);
+        }
+
+        void DoFrisk()
+        {
+            if (!IsOnDuty) { Say("Clock in first."); return; }
+
+            Ped p = FindNearestPed();
+            if (p == null) { Say("No pedestrian nearby."); return; }
+
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            p.AlwaysKeepTask = true;
+
+            Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+            Function.Call(Hash.TASK_HANDS_UP, p.Handle, 8000, 0, true);
+
+            LicenseData lic = GetOrCreateLicense(p);
+
+            if (lic.Wanted)
+            {
+                friskResultText = "Frisk complete: FOUND WEAPON / CONTRABAND";
+                friskResultUntil = Game.GameTime + 5000;
+                p.Weapons.Give(WeaponHash.Knife, 1, true, true);
+            }
+            else
+            {
+                friskResultText = "Frisk complete: No weapons found.";
+                friskResultUntil = Game.GameTime + 5000;
+            }
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: Subject is being frisked.", 3000);
+        }
+
+        void DoCuff()
+        {
+            if (!IsOnDuty) { Say("Clock in first."); return; }
+
+            Ped p = FindNearestPed();
+            if (p == null) { Say("No pedestrian nearby."); return; }
+
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            p.AlwaysKeepTask = true;
+
+            Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+            Function.Call(Hash.TASK_HANDS_UP, p.Handle, 60000, 0, true);
+
+            Xp += 40;
+            Cash += 350;
+            OfficerStatus = "On Location";
+            SaveDuty();
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: Subject detained / cuffed. +40 XP, +$350.", 4500);
+        }
+
+        void DoRelease()
+        {
+            if (activePed != null && activePed.Exists())
+            {
+                Function.Call(Hash.CLEAR_PED_TASKS, activePed.Handle);
+                activePed.BlockPermanentEvents = false;
+                activePed.AlwaysKeepTask = false;
+                activePed.MarkAsNoLongerNeeded();
+            }
+            activePed = null;
+            showLicenseCard = false;
+            friskResultUntil = 0;
+            Say("Subject released.");
+        }
+
+        void ClearActivePed()
+        {
+            activePed = null;
+            showLicenseCard = false;
+            friskResultUntil = 0;
+        }
+
+        // ---------- tick ----------
+
         void OnTick(object sender, EventArgs e)
         {
             pool.Process();
@@ -592,6 +881,8 @@ namespace PatrolBackup
             }
 
             DrawDispatchHud();
+            DrawShiftHud();
+            DrawInteractionOverlays();
         }
 
         void DrawStationMarkerAndHint()
@@ -604,7 +895,6 @@ namespace PatrolBackup
                 float dist = player.Position.DistanceTo(StationPos);
                 if (dist < 150f)
                 {
-                    // 3D yellow/blue cylinder marker at Mission Row PD
                     Function.Call(Hash.DRAW_MARKER,
                         1,
                         StationPos.X, StationPos.Y, StationPos.Z - 0.95f,
@@ -617,7 +907,7 @@ namespace PatrolBackup
 
                 if (dist <= StationClockInRadius)
                 {
-                    DrawRect(0.5f, 0.89f, 0.30f, 0.045f, 10, 16, 28, 205);
+                    DrawRect(0.5f, 0.89f, 0.34f, 0.045f, 10, 16, 28, 205);
                     DrawTextCentered("MISSION ROW PD - Tap F10 -> Clock In", 0.5f, 0.878f, 0.32f, 255, 215, 90, 255);
                 }
             }
@@ -632,33 +922,32 @@ namespace PatrolBackup
             {
                 case UnitState.EnRoute:
                     float dist = u.Car.Position.DistanceTo(u.ParkSpot);
-                    if (dist < 14f && u.Car.Speed < 2.5f)
+                    if (dist < 18f && u.Car.Speed < 3.0f)
                     {
                         u.Car.IsSirenActive = false;
                         Function.Call(Hash.SET_VEHICLE_ENGINE_ON, u.Car.Handle, false, true, false);
-                        Function.Call(Hash.TASK_VEHICLE_PARK, u.Officer.Handle, u.Car.Handle,
-                            u.ParkSpot.X, u.ParkSpot.Y, u.ParkSpot.Z, u.ParkHeading, 1, 15f, true);
+                        Function.Call(Hash.TASK_LEAVE_VEHICLE, u.Officer.Handle, u.Car.Handle, 0);
                         u.State = UnitState.Arrived;
                         u.StateStart = now;
                     }
                     else if (now - u.StateStart > EnRouteTimeoutMs)
                     {
                         Ped player = Game.Player.Character;
-                        Vector3 safe = World.GetNextPositionOnSidewalk(player.Position.Around(18f));
-                        if (safe != Vector3.Zero)
-                        {
-                            u.Officer.Position = safe;
-                            u.Officer.Task.GoTo(u.Post);
-                            u.State = UnitState.OnScene;
-                            u.StateStart = now;
-                        }
-                        else return true;
+                        Vector3 safe = World.GetNextPositionOnSidewalk(player.Position.Around(8f));
+                        if (safe == Vector3.Zero) safe = player.Position.Around(4f);
+                        u.Officer.Position = safe;
+                        u.Post = ComputePostAroundPlayer(u.Slot);
+                        u.Officer.Task.GoTo(u.Post);
+                        u.State = UnitState.OnScene;
+                        u.StateStart = now;
                     }
                     break;
 
                 case UnitState.Arrived:
                     if (!u.Officer.IsInVehicle())
                     {
+                        // Always anchor their walking spot to where the player is RIGHT NOW
+                        u.Post = ComputePostAroundPlayer(u.Slot);
                         u.Officer.Task.GoTo(u.Post);
                         u.State = UnitState.OnScene;
                         u.StateStart = now;
@@ -666,20 +955,23 @@ namespace PatrolBackup
                     else if (now - u.StateStart > ExitCarTimeoutMs)
                     {
                         Function.Call(Hash.CLEAR_PED_TASKS, u.Officer.Handle);
-                        u.Officer.SetIntoVehicle(u.Car, VehicleSeat.Driver);
-                        Function.Call(Hash.TASK_LEAVE_VEHICLE, u.Officer.Handle, u.Car.Handle, 0);
+                        u.Post = ComputePostAroundPlayer(u.Slot);
+                        u.Officer.Position = u.Post;
+                        u.Officer.Task.GuardCurrentPosition();
                         u.State = UnitState.OnScene;
                         u.StateStart = now;
+                        u.Guarding = true;
                     }
                     break;
 
                 case UnitState.OnScene:
-                    if (!u.Guarding && u.Officer.Position.DistanceTo(u.Post) < 2.4f)
+                    if (!u.Guarding && u.Officer.Position.DistanceTo(u.Post) < 2.2f)
                     {
                         u.Officer.Task.GuardCurrentPosition();
+                        Function.Call(Hash.PLAY_AMBIENT_SPEECH1, u.Officer.Handle, "GENERIC_CURSE_MED", "SPEECH_PARAMS_FORCE_NORMAL");
                         u.Guarding = true;
                     }
-                    else if (!u.Guarding && now - u.StateStart > 12000)
+                    else if (!u.Guarding && now - u.StateStart > 10000)
                     {
                         u.Officer.Task.GuardCurrentPosition();
                         u.Guarding = true;
@@ -720,17 +1012,17 @@ namespace PatrolBackup
             return false;
         }
 
+        // ---------- HUD drawing ----------
+
         void PushDispatch(string msg, int durationMs)
         {
             DispatchMessage = msg;
             DispatchMessageUntil = Game.GameTime + durationMs;
         }
 
-        // ---------- CAD HUD (hidden when civilian/off-duty) ----------
-
         void DrawDispatchHud()
         {
-            if (!IsOnDuty) return; // Civilian: no CAD on screen!
+            if (!IsOnDuty) return;
 
             try
             {
@@ -739,64 +1031,46 @@ namespace PatrolBackup
                 float w = 0.25f;
                 float h = 0.175f;
 
-                // Drop shadow
                 DrawRect(x + w / 2f + 0.003f, y + h / 2f + 0.004f, w, h, 0, 0, 0, 110);
-
-                // Outer metallic blue-gray frame
                 DrawRect(x + w / 2f, y + h / 2f, w, h, 45, 72, 115, 220);
-
-                // Inner dark glass panel
                 DrawRect(x + w / 2f, y + h / 2f, w - 0.005f, h - 0.007f, 11, 16, 26, 225);
-
-                // Top glossy highlight
                 DrawRect(x + w / 2f, y + 0.012f, w - 0.008f, 0.010f, 90, 130, 190, 45);
 
-                // Left vertical police accent bar (blue + thin red edge)
                 DrawRect(x + 0.005f, y + h / 2f, 0.005f, h - 0.008f, 25, 90, 200, 245);
                 DrawRect(x + 0.009f, y + h / 2f, 0.0025f, h - 0.008f, 200, 35, 40, 235);
 
-                // ---------- Realistic 911 / Blueline Shield Crest ----------
-                float cx = x + 0.036f;  // badge center X
-                float topY = y + 0.024f;
-                float step = 0.0032f;
+                // Shield crest
+                float cx = x + 0.036f;
+                float topY = y + 0.022f;
+                float step = 0.0030f;
 
-                // Layered tapered shield rows (metallic gold/silver outer rim)
-                // Row widths create shield shape: wide top, tapering to point at bottom
                 float[] rimWidths = new float[]
                 {
-                    0.036f, 0.038f, 0.038f, 0.036f, 0.034f,
-                    0.032f, 0.030f, 0.028f, 0.026f, 0.023f,
-                    0.020f, 0.017f, 0.014f, 0.010f, 0.006f
+                    0.034f, 0.036f, 0.036f, 0.034f, 0.032f,
+                    0.030f, 0.028f, 0.026f, 0.024f, 0.021f,
+                    0.018f, 0.015f, 0.012f, 0.008f, 0.005f
                 };
 
                 for (int i = 0; i < rimWidths.Length; i++)
                 {
                     float ry = topY + i * step;
-                    // Gold/silver metallic rim
                     DrawRect(cx, ry, rimWidths[i], step + 0.0004f, 205, 178, 110, 255);
-                    // Inner dark navy shield (slightly narrower)
                     float innerW = Math.Max(0.003f, rimWidths[i] - 0.005f);
                     DrawRect(cx, ry, innerW, step + 0.0002f, 14, 28, 62, 255);
                 }
 
-                // Red & blue crest bands inside shield
-                DrawRect(cx, topY + 0.004f, 0.031f, 0.005f, 190, 30, 35, 240);
-                DrawRect(cx, topY + 0.009f, 0.028f, 0.003f, 30, 95, 205, 240);
+                DrawRect(cx, topY + 0.004f, 0.029f, 0.0045f, 190, 30, 35, 240);
+                DrawRect(cx, topY + 0.0085f, 0.026f, 0.003f, 30, 95, 205, 240);
 
-                // Small white star/chevron accent
-                DrawRect(cx, topY + 0.014f, 0.018f, 0.002f, 235, 240, 250, 200);
+                DrawTextCentered("BLUELINE", cx, topY - 0.0035f, 0.18f, 255, 215, 120, 255);
+                DrawTextCentered("911", cx, topY + 0.0135f, 0.40f, 255, 255, 255, 255);
+                DrawTextCentered("DISPATCH", cx, topY + 0.034f, 0.17f, 215, 225, 240, 240);
 
-                // Crest text: BLUELINE / 911 / DISPATCH
-                DrawTextCentered("BLUELINE", cx, topY - 0.004f, 0.19f, 255, 215, 120, 255);
-                DrawTextCentered("911", cx, topY + 0.015f, 0.42f, 255, 255, 255, 255);
-                DrawTextCentered("DISPATCH", cx, topY + 0.036f, 0.19f, 215, 225, 240, 240);
-
-                // ---------- Header text ----------
+                // Header
                 float textX = x + 0.065f;
-                DrawText("DISPATCH", textX, y + 0.010f, 0.36f, 255, 255, 255, 255);
-                DrawText("BLUELINE CAD  •  Officer Status", textX, y + 0.032f, 0.24f, 165, 190, 225, 235);
+                DrawText("DISPATCH", textX, y + 0.010f, 0.35f, 255, 255, 255, 255);
+                DrawText("BLUELINE CAD  •  Officer Status", textX, y + 0.032f, 0.23f, 165, 190, 225, 235);
 
-                // Top-right status pill (ON DUTY / CODE 3)
                 bool priority = OfficerStatus == "Priority Response";
                 float pillX = x + w - 0.036f;
                 float pillY = y + 0.024f;
@@ -807,29 +1081,107 @@ namespace PatrolBackup
                     235);
                 DrawTextCentered(priority ? "CODE 3" : "ON DUTY", pillX, pillY - 0.010f, 0.22f, 255, 255, 255, 255);
 
-                // Divider line
                 DrawRect(x + w / 2f, y + 0.052f, w - 0.018f, 0.002f, 60, 95, 145, 160);
 
-                // Callsign
-                DrawText("CALLSIGN: " + Callsign, x + 0.014f, y + 0.060f, 0.30f, 240, 245, 255, 255);
+                DrawText("CALLSIGN: " + Callsign, x + 0.014f, y + 0.062f, 0.29f, 240, 245, 255, 255);
 
-                // Status with colored indicator
-                DrawRect(x + 0.020f, y + 0.089f, 0.007f, 0.007f,
+                DrawRect(x + 0.020f, y + 0.091f, 0.007f, 0.007f,
                     priority ? 255 : 60,
                     priority ? 60 : 215,
                     priority ? 60 : 105,
                     255);
-                DrawText("STATUS: " + OfficerStatus, x + 0.029f, y + 0.080f, 0.28f,
+                DrawText("STATUS: " + OfficerStatus, x + 0.029f, y + 0.082f, 0.27f,
                     priority ? 255 : 175,
                     priority ? 85 : 235,
                     priority ? 85 : 195,
                     255);
 
-                // Dispatch message area
                 if (!string.IsNullOrEmpty(DispatchMessage) && Game.GameTime < DispatchMessageUntil)
                 {
-                    DrawRect(x + w / 2f, y + 0.132f, w - 0.020f, 0.044f, 18, 28, 46, 180);
-                    DrawText(DispatchMessage, x + 0.014f, y + 0.116f, 0.25f, 230, 240, 255, 255);
+                    DrawRect(x + w / 2f, y + 0.134f, w - 0.020f, 0.044f, 18, 28, 46, 180);
+                    DrawText(DispatchMessage, x + 0.014f, y + 0.118f, 0.24f, 230, 240, 255, 255);
+                }
+            }
+            catch { }
+        }
+
+        // ---------- Top-Right Career / Shift HUD ----------
+
+        void DrawShiftHud()
+        {
+            if (!IsOnDuty) return;
+
+            try
+            {
+                float rx = 0.865f;
+                float ry = 0.015f;
+                float rw = 0.125f;
+                float rh = 0.105f;
+
+                DrawRect(rx + rw / 2f, ry + rh / 2f, rw, rh, 12, 18, 28, 200);
+                DrawRect(rx + 0.005f, ry + rh / 2f, 0.004f, rh - 0.006f, 45, 135, 235, 240);
+
+                DrawText("$" + Cash, rx + 0.012f, ry + 0.006f, 0.34f, 255, 255, 255, 255);
+                DrawText("Bank $" + Bank, rx + 0.060f, ry + 0.012f, 0.22f, 175, 205, 235, 240);
+
+                DrawText("★ " + Rank, rx + 0.012f, ry + 0.034f, 0.28f, 110, 190, 255, 255);
+                DrawText(DateTime.Now.ToString("HH:mm"), rx + 0.012f, ry + 0.058f, 0.26f, 220, 230, 240, 240);
+
+                // ON DUTY green pill
+                DrawRect(rx + rw - 0.028f, ry + 0.084f, 0.052f, 0.022f, 25, 145, 85, 230);
+                DrawTextCentered("ON DUTY", rx + rw - 0.028f, ry + 0.074f, 0.20f, 255, 255, 255, 255);
+
+                // Shift objective box to left of career box
+                float ox = 0.675f;
+                float oy = 0.015f;
+                float ow = 0.185f;
+                float oh = 0.040f;
+
+                DrawRect(ox + ow / 2f, oy + oh / 2f, ow, oh, 12, 18, 28, 195);
+                DrawText("SHIFT OBJECTIVE", ox + 0.008f, oy + 0.004f, 0.20f, 165, 195, 230, 240);
+                DrawText("Perform " + TrafficStopGoal + " traffic stops  " + Math.Min(TrafficStopsDone, TrafficStopGoal) + "/" + TrafficStopGoal,
+                    ox + 0.008f, oy + 0.018f, 0.24f, 255, 235, 160, 255);
+            }
+            catch { }
+        }
+
+        // ---------- Driver License card + Frisk result ----------
+
+        void DrawInteractionOverlays()
+        {
+            try
+            {
+                if (showLicenseCard && shownLicense != null && Game.GameTime < licenseCardUntil)
+                {
+                    float w = 0.175f;
+                    float h = 0.095f;
+                    float x = 0.80f;
+                    float y = 0.60f;
+
+                    // Card shadow + white card
+                    DrawRect(x + w / 2f + 0.003f, y + h / 2f + 0.003f, w, h, 0, 0, 0, 110);
+                    DrawRect(x + w / 2f, y + h / 2f, w, h, 235, 240, 245, 245);
+
+                    // Top blue strip
+                    DrawRect(x + w / 2f, y + 0.011f, w, 0.018f, 25, 70, 145, 245);
+                    DrawText("SAN ANDREAS", x + 0.010f, y + 0.004f, 0.28f, 255, 255, 255, 255);
+                    DrawText("DRIVER LICENSE", x + 0.092f, y + 0.005f, 0.20f, 220, 235, 255, 245);
+
+                    // Photo box
+                    DrawRect(x + 0.030f, y + 0.056f, 0.038f, 0.048f, 170, 180, 190, 255);
+                    DrawRect(x + 0.030f, y + 0.056f, 0.032f, 0.042f, 90, 105, 120, 255);
+
+                    // Fields
+                    DrawText("NAME: " + shownLicense.Name, x + 0.054f, y + 0.030f, 0.21f, 20, 25, 35, 255);
+                    DrawText("DOB: " + shownLicense.Dob, x + 0.054f, y + 0.046f, 0.20f, 20, 25, 35, 255);
+                    DrawText("EXP: " + shownLicense.Exp, x + 0.054f, y + 0.062f, 0.20f, 20, 25, 35, 255);
+                    DrawText("PLATE: " + shownLicense.Plate, x + 0.054f, y + 0.078f, 0.20f, 20, 25, 35, 255);
+                }
+
+                if (friskResultUntil > 0 && Game.GameTime < friskResultUntil)
+                {
+                    DrawRect(0.5f, 0.82f, 0.34f, 0.040f, 15, 22, 34, 220);
+                    DrawTextCentered(friskResultText, 0.5f, 0.808f, 0.28f, 255, 225, 140, 255);
                 }
             }
             catch { }
@@ -867,155 +1219,20 @@ namespace PatrolBackup
             Function.Call(Hash.SET_TEXT_CENTRE, false);
         }
 
-        // ---------- audio ----------
+        // ---------- in-game audio ----------
 
-        void PlayRadioAudio(string voiceClip)
+        void PlayRadioBeeps()
         {
             try
             {
-                Function.Call(Hash.PLAY_SOUND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", 1, 0, 1.0f);
+                Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true);
                 Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Green", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true);
                 Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "TIMER_STOP", "HUD_MINI_GAME_SOUNDSET", true);
             }
             catch { }
-
-            if (!string.IsNullOrEmpty(voiceClip))
-                PlayDispatchVoice(voiceClip);
         }
 
-        void PlayDispatchVoice(string clipName)
-        {
-            try
-            {
-                string baseDir = AppContext.BaseDirectory;
-                string fileName = clipName + ".wav";
-
-                var candidates = new List<string>
-                {
-                    Path.Combine(baseDir, fileName),
-                    Path.Combine(baseDir, "DispatchAudio", fileName),
-                    Path.Combine(baseDir, "scripts", "DispatchAudio", fileName),
-                    Path.Combine(baseDir, "..", "scripts", "DispatchAudio", fileName),
-                    Path.Combine(baseDir, "..", "..", "scripts", "DispatchAudio", fileName),
-                    Path.Combine(baseDir, "..", "..", "mods", "scripthook", "scripts", "DispatchAudio", fileName),
-                    Path.Combine(baseDir, "..", "..", "..", "scripts", "DispatchAudio", fileName)
-                };
-
-                string foundPath = null;
-                byte[] wavBytes = null;
-                string nonPcmPath = null;
-
-                foreach (string path in candidates)
-                {
-                    try
-                    {
-                        byte[] data = File.ReadAllBytes(path);
-                        if (data != null && data.Length >= 12)
-                        {
-                            if (data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
-                                && data[8] == 'W' && data[9] == 'A' && data[10] == 'V' && data[11] == 'E')
-                            {
-                                foundPath = path;
-                                wavBytes = data;
-                                break;
-                            }
-                            else
-                            {
-                                nonPcmPath = path;
-                            }
-                        }
-                    }
-                    catch { }
-                }
-
-                if (wavBytes == null)
-                {
-                    if (audioWarnLogged == 0)
-                    {
-                        audioWarnLogged = 1;
-                        if (nonPcmPath != null)
-                            Say(fileName + " is not PCM WAV");
-                        else
-                            Say("Audio missing: " + fileName + " (base: " + baseDir + ")");
-                    }
-                    return;
-                }
-
-                try
-                {
-                    if (currentSoundPlayer != null) currentSoundPlayer.Stop();
-                    if (currentSoundStream != null) currentSoundStream.Dispose();
-                }
-                catch { }
-                currentSoundPlayer = null;
-                currentSoundStream = null;
-
-                bool played = false;
-                string errMsg = null;
-
-                // 1. SoundPlayer from MemoryStream
-                try
-                {
-                    currentSoundStream = new MemoryStream(wavBytes);
-                    currentSoundPlayer = new System.Media.SoundPlayer(currentSoundStream);
-                    currentSoundPlayer.Play();
-                    played = true;
-                }
-                catch (Exception ex)
-                {
-                    errMsg = "SoundPlayer: " + ex.Message;
-                }
-
-                // 2. winmm PlaySound
-                if (!played)
-                {
-                    try
-                    {
-                        played = PlaySound(foundPath, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
-                        if (!played) errMsg = "PlaySound false";
-                    }
-                    catch (Exception ex)
-                    {
-                        errMsg = "PlaySound: " + ex.Message;
-                    }
-                }
-
-                // 3. MCI
-                if (!played)
-                {
-                    try
-                    {
-                        mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero);
-                        int err = mciSendString("open \"" + foundPath + "\" type waveaudio alias patrol_dispatch", null, 0, IntPtr.Zero);
-                        if (err == 0)
-                        {
-                            err = mciSendString("play patrol_dispatch", null, 0, IntPtr.Zero);
-                            if (err == 0) played = true;
-                            else errMsg = "MCI play " + err;
-                        }
-                        else errMsg = "MCI open " + err;
-                    }
-                    catch (Exception ex)
-                    {
-                        errMsg = "MCI: " + ex.Message;
-                    }
-                }
-
-                if (!played && audioWarnLogged == 0)
-                {
-                    audioWarnLogged = 1;
-                    Say("Audio failed (" + errMsg + ")");
-                }
-            }
-            catch (Exception ex)
-            {
-                if (audioWarnLogged == 0)
-                {
-                    audioWarnLogged = 1;
-                    Say("Audio error: " + ex.Message);
-                }
-            }
-        }
+        // ---------- helpers ----------
 
         static bool Alive(Unit u)
         {
@@ -1040,11 +1257,8 @@ namespace PatrolBackup
 
         void OnAborted(object sender, EventArgs e)
         {
-            try { if (currentSoundPlayer != null) currentSoundPlayer.Stop(); } catch { }
-            try { if (currentSoundStream != null) currentSoundStream.Dispose(); } catch { }
-            try { PlaySound(null, IntPtr.Zero, 0); } catch { }
-            try { mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero); } catch { }
             EnsureStationBlip(false);
+            ClearActivePed();
 
             foreach (Unit u in units)
             {
