@@ -38,9 +38,14 @@ namespace PatrolBackup
         const int EnterCarWarpMs = 10000;
         const int LeaveTimeoutMs = 40000;
 
+        // Mission Row Police Station clock-in point
+        static readonly Vector3 StationPos = new Vector3(441.0f, -982.0f, 30.68f);
+        const float StationClockInRadius = 18f;
+
         readonly ObjectPool pool = new ObjectPool();
         readonly NativeMenu menu = new NativeMenu("PATROL", "Duty & Backup");
         readonly List<Unit> units = new List<Unit>();
+        Blip stationBlip;
 
         public bool IsOnDuty;
         public string Callsign = "SAM-44";
@@ -55,7 +60,6 @@ namespace PatrolBackup
         string savePath;
         int audioWarnLogged = 0;
 
-        // Keep these alive so GC doesn't cut off playback
         System.Media.SoundPlayer currentSoundPlayer;
         MemoryStream currentSoundStream;
 
@@ -77,8 +81,8 @@ namespace PatrolBackup
 
             LoadDuty();
 
-            var clockIn = new NativeItem("Clock In (" + Callsign + ")", "Start shift and go 10-8.");
-            var clockOut = new NativeItem("Clock Out", "End shift and go 10-42.");
+            var clockIn = new NativeItem("Clock In (" + Callsign + ")", "Must be at Mission Row PD to clock in.");
+            var clockOut = new NativeItem("Clock Out", "End shift and go off duty (civilian).");
             var code2 = new NativeItem("Request backup - Code 2", "Calm response, curbside park, no siren.");
             var code3 = new NativeItem("Request backup - Code 3", "Lights & siren, curbside park.");
             var follow = new NativeItem("Officers follow me", "Walk behind you in formation.");
@@ -115,7 +119,8 @@ namespace PatrolBackup
             else
             {
                 OfficerStatus = "Off Duty";
-                Say("PatrolBackup loaded - F10 for menu");
+                EnsureStationBlip(true);
+                Say("PatrolBackup loaded - go to Mission Row PD to clock in (F10)");
             }
         }
 
@@ -148,6 +153,44 @@ namespace PatrolBackup
             catch { }
         }
 
+        void EnsureStationBlip(bool show)
+        {
+            try
+            {
+                if (show)
+                {
+                    if (stationBlip == null || !stationBlip.Exists())
+                    {
+                        stationBlip = World.CreateBlip(StationPos);
+                        stationBlip.Name = "Clock In - Mission Row PD";
+                        stationBlip.Color = BlipColor.Yellow;
+                        stationBlip.IsShortRange = false;
+                        stationBlip.ShowRoute = false;
+                    }
+                }
+                else
+                {
+                    if (stationBlip != null && stationBlip.Exists())
+                    {
+                        stationBlip.Delete();
+                    }
+                    stationBlip = null;
+                }
+            }
+            catch { }
+        }
+
+        bool IsAtStation()
+        {
+            try
+            {
+                Ped player = Game.Player.Character;
+                if (player == null || !player.Exists()) return false;
+                return player.Position.DistanceTo(StationPos) <= StationClockInRadius;
+            }
+            catch { return false; }
+        }
+
         void ClockIn()
         {
             if (IsOnDuty)
@@ -158,11 +201,21 @@ namespace PatrolBackup
                 return;
             }
 
+            if (!IsAtStation())
+            {
+                PlayRadioAudio(null);
+                EnsureStationBlip(true);
+                PushDispatch("Dispatch: Go to Mission Row Police Station to clock in.", 4500);
+                Say("Go to Mission Row Police Station to clock in.");
+                return;
+            }
+
             IsOnDuty = true;
             ShiftStartUtc = DateTime.UtcNow;
             OfficerStatus = "In Service";
             SaveDuty();
 
+            EnsureStationBlip(false);
             ApplyCopStatus(true);
             GiveDutyGear();
 
@@ -186,6 +239,7 @@ namespace PatrolBackup
             ApplyCopStatus(false);
             if (units.Count > 0) DismissAllInternal();
 
+            EnsureStationBlip(true);
             PlayRadioAudio("clock_out");
             PushDispatch("Dispatch: " + Callsign + ", 10-42. Off duty.", 4500);
         }
@@ -303,7 +357,7 @@ namespace PatrolBackup
         {
             if (!IsOnDuty)
             {
-                PushDispatch("Dispatch: You are off duty. Clock in first (F10).", 3500);
+                PushDispatch("Dispatch: You are off duty. Clock in at Mission Row PD first.", 3500);
                 return;
             }
 
@@ -508,8 +562,17 @@ namespace PatrolBackup
         {
             pool.Process();
 
-            if (IsOnDuty && Function.Call<int>(Hash.GET_PLAYER_WANTED_LEVEL, Game.Player.Handle) > 0)
-                Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
+            if (IsOnDuty)
+            {
+                EnsureStationBlip(false);
+                if (Function.Call<int>(Hash.GET_PLAYER_WANTED_LEVEL, Game.Player.Handle) > 0)
+                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
+            }
+            else
+            {
+                EnsureStationBlip(true);
+                DrawStationMarkerAndHint();
+            }
 
             for (int i = units.Count - 1; i >= 0; i--)
             {
@@ -529,6 +592,36 @@ namespace PatrolBackup
             }
 
             DrawDispatchHud();
+        }
+
+        void DrawStationMarkerAndHint()
+        {
+            try
+            {
+                Ped player = Game.Player.Character;
+                if (player == null || !player.Exists()) return;
+
+                float dist = player.Position.DistanceTo(StationPos);
+                if (dist < 150f)
+                {
+                    // 3D yellow/blue cylinder marker at Mission Row PD
+                    Function.Call(Hash.DRAW_MARKER,
+                        1,
+                        StationPos.X, StationPos.Y, StationPos.Z - 0.95f,
+                        0f, 0f, 0f,
+                        0f, 0f, 0f,
+                        1.4f, 1.4f, 1.1f,
+                        30, 115, 230, 150,
+                        false, false, 2, false, null, null, false);
+                }
+
+                if (dist <= StationClockInRadius)
+                {
+                    DrawRect(0.5f, 0.89f, 0.30f, 0.045f, 10, 16, 28, 205);
+                    DrawTextCentered("MISSION ROW PD - Tap F10 -> Clock In", 0.5f, 0.878f, 0.32f, 255, 215, 90, 255);
+                }
+            }
+            catch { }
         }
 
         bool Update(Unit u)
@@ -633,36 +726,110 @@ namespace PatrolBackup
             DispatchMessageUntil = Game.GameTime + durationMs;
         }
 
+        // ---------- CAD HUD (hidden when civilian/off-duty) ----------
+
         void DrawDispatchHud()
         {
+            if (!IsOnDuty) return; // Civilian: no CAD on screen!
+
             try
             {
                 float x = 0.018f;
-                float y = 0.62f;
-                float w = 0.23f;
-                float h = 0.155f;
+                float y = 0.60f;
+                float w = 0.25f;
+                float h = 0.175f;
 
-                DrawRect(x + w / 2f, y + h / 2f, w, h, 10, 14, 22, 185);
+                // Drop shadow
+                DrawRect(x + w / 2f + 0.003f, y + h / 2f + 0.004f, w, h, 0, 0, 0, 110);
 
-                DrawRect(x + 0.024f, y + 0.032f, 0.034f, 0.034f, 200, 25, 25, 235);
-                DrawRect(x + 0.024f, y + 0.032f, 0.026f, 0.026f, 25, 70, 160, 245);
-                DrawText("911", x + 0.0125f, y + 0.023f, 0.30f, 255, 255, 255, 255);
+                // Outer metallic blue-gray frame
+                DrawRect(x + w / 2f, y + h / 2f, w, h, 45, 72, 115, 220);
 
-                DrawText("DISPATCH", x + 0.048f, y + 0.008f, 0.34f, 255, 255, 255, 255);
-                DrawText("Officer Status", x + 0.048f, y + 0.032f, 0.29f, 200, 215, 230, 255);
+                // Inner dark glass panel
+                DrawRect(x + w / 2f, y + h / 2f, w - 0.005f, h - 0.007f, 11, 16, 26, 225);
 
-                DrawText("Callsign: " + Callsign, x + 0.012f, y + 0.060f, 0.29f, 235, 240, 245, 255);
+                // Top glossy highlight
+                DrawRect(x + w / 2f, y + 0.012f, w - 0.008f, 0.010f, 90, 130, 190, 45);
 
+                // Left vertical police accent bar (blue + thin red edge)
+                DrawRect(x + 0.005f, y + h / 2f, 0.005f, h - 0.008f, 25, 90, 200, 245);
+                DrawRect(x + 0.009f, y + h / 2f, 0.0025f, h - 0.008f, 200, 35, 40, 235);
+
+                // ---------- Realistic 911 / Blueline Shield Crest ----------
+                float cx = x + 0.036f;  // badge center X
+                float topY = y + 0.024f;
+                float step = 0.0032f;
+
+                // Layered tapered shield rows (metallic gold/silver outer rim)
+                // Row widths create shield shape: wide top, tapering to point at bottom
+                float[] rimWidths = new float[]
+                {
+                    0.036f, 0.038f, 0.038f, 0.036f, 0.034f,
+                    0.032f, 0.030f, 0.028f, 0.026f, 0.023f,
+                    0.020f, 0.017f, 0.014f, 0.010f, 0.006f
+                };
+
+                for (int i = 0; i < rimWidths.Length; i++)
+                {
+                    float ry = topY + i * step;
+                    // Gold/silver metallic rim
+                    DrawRect(cx, ry, rimWidths[i], step + 0.0004f, 205, 178, 110, 255);
+                    // Inner dark navy shield (slightly narrower)
+                    float innerW = Math.Max(0.003f, rimWidths[i] - 0.005f);
+                    DrawRect(cx, ry, innerW, step + 0.0002f, 14, 28, 62, 255);
+                }
+
+                // Red & blue crest bands inside shield
+                DrawRect(cx, topY + 0.004f, 0.031f, 0.005f, 190, 30, 35, 240);
+                DrawRect(cx, topY + 0.009f, 0.028f, 0.003f, 30, 95, 205, 240);
+
+                // Small white star/chevron accent
+                DrawRect(cx, topY + 0.014f, 0.018f, 0.002f, 235, 240, 250, 200);
+
+                // Crest text: BLUELINE / 911 / DISPATCH
+                DrawTextCentered("BLUELINE", cx, topY - 0.004f, 0.19f, 255, 215, 120, 255);
+                DrawTextCentered("911", cx, topY + 0.015f, 0.42f, 255, 255, 255, 255);
+                DrawTextCentered("DISPATCH", cx, topY + 0.036f, 0.19f, 215, 225, 240, 240);
+
+                // ---------- Header text ----------
+                float textX = x + 0.065f;
+                DrawText("DISPATCH", textX, y + 0.010f, 0.36f, 255, 255, 255, 255);
+                DrawText("BLUELINE CAD  •  Officer Status", textX, y + 0.032f, 0.24f, 165, 190, 225, 235);
+
+                // Top-right status pill (ON DUTY / CODE 3)
                 bool priority = OfficerStatus == "Priority Response";
-                DrawText("Status: " + OfficerStatus, x + 0.012f, y + 0.082f, 0.29f,
-                    priority ? 255 : 170,
-                    priority ? 70 : 230,
-                    priority ? 70 : 180,
+                float pillX = x + w - 0.036f;
+                float pillY = y + 0.024f;
+                DrawRect(pillX, pillY, 0.058f, 0.022f,
+                    priority ? 190 : 25,
+                    priority ? 30 : 135,
+                    priority ? 35 : 85,
+                    235);
+                DrawTextCentered(priority ? "CODE 3" : "ON DUTY", pillX, pillY - 0.010f, 0.22f, 255, 255, 255, 255);
+
+                // Divider line
+                DrawRect(x + w / 2f, y + 0.052f, w - 0.018f, 0.002f, 60, 95, 145, 160);
+
+                // Callsign
+                DrawText("CALLSIGN: " + Callsign, x + 0.014f, y + 0.060f, 0.30f, 240, 245, 255, 255);
+
+                // Status with colored indicator
+                DrawRect(x + 0.020f, y + 0.089f, 0.007f, 0.007f,
+                    priority ? 255 : 60,
+                    priority ? 60 : 215,
+                    priority ? 60 : 105,
+                    255);
+                DrawText("STATUS: " + OfficerStatus, x + 0.029f, y + 0.080f, 0.28f,
+                    priority ? 255 : 175,
+                    priority ? 85 : 235,
+                    priority ? 85 : 195,
                     255);
 
+                // Dispatch message area
                 if (!string.IsNullOrEmpty(DispatchMessage) && Game.GameTime < DispatchMessageUntil)
                 {
-                    DrawText(DispatchMessage, x + 0.012f, y + 0.108f, 0.27f, 255, 255, 255, 255);
+                    DrawRect(x + w / 2f, y + 0.132f, w - 0.020f, 0.044f, 18, 28, 46, 180);
+                    DrawText(DispatchMessage, x + 0.014f, y + 0.116f, 0.25f, 230, 240, 255, 255);
                 }
             }
             catch { }
@@ -680,11 +847,27 @@ namespace PatrolBackup
             Function.Call(Hash.SET_TEXT_COLOUR, r, g, b, a);
             Function.Call(Hash.SET_TEXT_OUTLINE);
             Function.Call(Hash.SET_TEXT_DROP_SHADOW);
-            Function.Call(Hash.SET_TEXT_WRAP, 0.0f, 0.26f);
+            Function.Call(Hash.SET_TEXT_WRAP, 0.0f, 0.27f);
             Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
             Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text);
             Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y, 0);
         }
+
+        static void DrawTextCentered(string text, float x, float y, float scale, int r, int g, int b, int a)
+        {
+            Function.Call(Hash.SET_TEXT_FONT, 0);
+            Function.Call(Hash.SET_TEXT_SCALE, scale, scale);
+            Function.Call(Hash.SET_TEXT_COLOUR, r, g, b, a);
+            Function.Call(Hash.SET_TEXT_OUTLINE);
+            Function.Call(Hash.SET_TEXT_DROP_SHADOW);
+            Function.Call(Hash.SET_TEXT_CENTRE, true);
+            Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
+            Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text);
+            Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y, 0);
+            Function.Call(Hash.SET_TEXT_CENTRE, false);
+        }
+
+        // ---------- audio ----------
 
         void PlayRadioAudio(string voiceClip)
         {
@@ -707,7 +890,6 @@ namespace PatrolBackup
                 string baseDir = AppContext.BaseDirectory;
                 string fileName = clipName + ".wav";
 
-                // Direct candidate paths - bypass Directory.Exists/File.Exists completely
                 var candidates = new List<string>
                 {
                     Path.Combine(baseDir, fileName),
@@ -759,7 +941,6 @@ namespace PatrolBackup
                     return;
                 }
 
-                // Stop previous voice if any
                 try
                 {
                     if (currentSoundPlayer != null) currentSoundPlayer.Stop();
@@ -772,7 +953,7 @@ namespace PatrolBackup
                 bool played = false;
                 string errMsg = null;
 
-                // 1. Try SoundPlayer from MemoryStream
+                // 1. SoundPlayer from MemoryStream
                 try
                 {
                     currentSoundStream = new MemoryStream(wavBytes);
@@ -785,7 +966,7 @@ namespace PatrolBackup
                     errMsg = "SoundPlayer: " + ex.Message;
                 }
 
-                // 2. Fallback PlaySound
+                // 2. winmm PlaySound
                 if (!played)
                 {
                     try
@@ -799,7 +980,7 @@ namespace PatrolBackup
                     }
                 }
 
-                // 3. Fallback MCI
+                // 3. MCI
                 if (!played)
                 {
                     try
@@ -863,6 +1044,7 @@ namespace PatrolBackup
             try { if (currentSoundStream != null) currentSoundStream.Dispose(); } catch { }
             try { PlaySound(null, IntPtr.Zero, 0); } catch { }
             try { mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero); } catch { }
+            EnsureStationBlip(false);
 
             foreach (Unit u in units)
             {
