@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -41,7 +42,6 @@ namespace PatrolBackup
         readonly NativeMenu menu = new NativeMenu("PATROL", "Duty & Backup");
         readonly List<Unit> units = new List<Unit>();
 
-        // Duty / CAD state
         public bool IsOnDuty;
         public string Callsign = "SAM-44";
         public string Rank = "Officer";
@@ -53,11 +53,17 @@ namespace PatrolBackup
         public DateTime ShiftStartUtc = DateTime.UtcNow;
 
         string savePath;
-        int hudBeepFailLogged = 0;
+        int audioWarnLogged = 0;
 
-        // Built-in Windows MCI audio without external DLLs
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
-        static extern int mciSendString(string command, System.Text.StringBuilder returnString, int returnLength, IntPtr hwndCallback);
+        static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        static extern int mciSendString(string command, StringBuilder returnString, int returnLength, IntPtr hwndCallback);
+
+        const uint SND_ASYNC = 0x0001;
+        const uint SND_NODEFAULT = 0x0002;
+        const uint SND_FILENAME = 0x00020000;
 
         public BackupScript()
         {
@@ -109,8 +115,6 @@ namespace PatrolBackup
             }
         }
 
-        // ---------- duty save/load ----------
-
         void LoadDuty()
         {
             try
@@ -139,8 +143,6 @@ namespace PatrolBackup
             }
             catch { }
         }
-
-        // ---------- clock in / out ----------
 
         void ClockIn()
         {
@@ -225,8 +227,6 @@ namespace PatrolBackup
             catch { }
         }
 
-        // ---------- input ----------
-
         void HookKeys()
         {
             try
@@ -253,8 +253,6 @@ namespace PatrolBackup
         {
             menu.Visible = !menu.Visible;
         }
-
-        // ---------- curbside parking + backup ----------
 
         bool FindCurbsideParking(Vector3 scene, int slot, out Vector3 parkSpot, out float parkHeading)
         {
@@ -502,8 +500,6 @@ namespace PatrolBackup
             }
         }
 
-        // ---------- per-frame ----------
-
         void OnTick(object sender, EventArgs e)
         {
             pool.Process();
@@ -627,8 +623,6 @@ namespace PatrolBackup
             return false;
         }
 
-        // ---------- Dispatch HUD ----------
-
         void PushDispatch(string msg, int durationMs)
         {
             DispatchMessage = msg;
@@ -688,8 +682,6 @@ namespace PatrolBackup
             Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y, 0);
         }
 
-        // ---------- audio ----------
-
         void PlayRadioAudio(string voiceClip)
         {
             try
@@ -698,78 +690,177 @@ namespace PatrolBackup
                 Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Green", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true);
                 Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "TIMER_STOP", "HUD_MINI_GAME_SOUNDSET", true);
             }
-            catch (Exception ex)
-            {
-                if (hudBeepFailLogged == 0)
-                {
-                    hudBeepFailLogged = 1;
-                    Say("Audio fallback: " + ex.Message);
-                }
-            }
+            catch { }
 
             if (!string.IsNullOrEmpty(voiceClip))
-            {
                 PlayDispatchVoice(voiceClip);
+        }
+
+        List<string> GetAudioSearchDirs()
+        {
+            var dirs = new List<string>();
+            var roots = new List<string>();
+
+            string baseDir = AppContext.BaseDirectory;
+            if (!string.IsNullOrEmpty(baseDir)) roots.Add(baseDir);
+            try
+            {
+                string cwd = Environment.CurrentDirectory;
+                if (!string.IsNullOrEmpty(cwd)) roots.Add(cwd);
             }
+            catch { }
+
+            // Walk up from baseDir up to 5 parents
+            if (!string.IsNullOrEmpty(baseDir))
+            {
+                try
+                {
+                    DirectoryInfo di = new DirectoryInfo(baseDir);
+                    for (int i = 0; i < 5 && di != null; i++)
+                    {
+                        roots.Add(di.FullName);
+                        di = di.Parent;
+                    }
+                }
+                catch { }
+            }
+
+            string[] relative = new[]
+            {
+                Path.Combine("mods", "scripthook", "scripts", "DispatchAudio"),
+                Path.Combine("scripthook", "scripts", "DispatchAudio"),
+                Path.Combine("scripts", "DispatchAudio"),
+                "DispatchAudio",
+                Path.Combine("mods", "scripthook", "scripts"),
+                Path.Combine("scripts"),
+                ""
+            };
+
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                foreach (string rel in relative)
+                {
+                    string combined = string.IsNullOrEmpty(rel)
+                        ? root
+                        : Path.Combine(root, rel);
+                    if (!dirs.Contains(combined))
+                        dirs.Add(combined);
+                }
+            }
+            return dirs;
         }
 
         void PlayDispatchVoice(string clipName)
         {
             try
             {
-                string[] dirs = new[]
-                {
-                    Path.Combine(AppContext.BaseDirectory, "scripts", "DispatchAudio"),
-                    Path.Combine(AppContext.BaseDirectory, "DispatchAudio"),
-                    Path.Combine(AppContext.BaseDirectory, "scripts"),
-                    AppContext.BaseDirectory
-                };
-
-                string[] exts = { ".wav", ".mp3", ".m4a", ".m4r", ".ogg" };
-                string found = null;
+                List<string> dirs = GetAudioSearchDirs();
+                string foundWav = null;
 
                 foreach (string dir in dirs)
                 {
                     if (!Directory.Exists(dir)) continue;
-                    foreach (string ext in exts)
+                    string wav = Path.Combine(dir, clipName + ".wav");
+                    if (File.Exists(wav))
                     {
-                        string candidate = Path.Combine(dir, clipName + ext);
-                        if (File.Exists(candidate))
+                        foundWav = wav;
+                        break;
+                    }
+                }
+
+                if (foundWav == null)
+                {
+                    if (audioWarnLogged == 0)
+                    {
+                        audioWarnLogged = 1;
+                        Say("Audio missing: " + clipName + ".wav (base: " + AppContext.BaseDirectory + ")");
+                    }
+                    return;
+                }
+
+                // Verify real RIFF/WAVE header
+                byte[] hdr = new byte[12];
+                using (FileStream fs = File.OpenRead(foundWav))
+                {
+                    if (fs.Read(hdr, 0, 12) < 12)
+                    {
+                        if (audioWarnLogged == 0)
                         {
-                            found = candidate;
-                            break;
+                            audioWarnLogged = 1;
+                            Say(clipName + ".wav is empty/corrupt");
+                        }
+                        return;
+                    }
+                }
+
+                bool isRiffWave = hdr[0] == 'R' && hdr[1] == 'I' && hdr[2] == 'F' && hdr[3] == 'F'
+                    && hdr[8] == 'W' && hdr[9] == 'A' && hdr[10] == 'V' && hdr[11] == 'E';
+
+                if (!isRiffWave)
+                {
+                    if (audioWarnLogged == 0)
+                    {
+                        audioWarnLogged = 1;
+                        Say(clipName + ".wav is compressed (not PCM WAV) - convert to WAV");
+                    }
+                    return;
+                }
+
+                bool played = false;
+                string errMsg = null;
+
+                // Try winmm PlaySound first
+                try
+                {
+                    played = PlaySound(foundWav, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+                    if (!played) errMsg = "PlaySound returned false";
+                }
+                catch (Exception ex)
+                {
+                    errMsg = ex.GetType().Name + ": " + ex.Message;
+                }
+
+                // Fallback: MCI
+                if (!played)
+                {
+                    try
+                    {
+                        mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero);
+                        string openCmd = "open \"" + foundWav + "\" type waveaudio alias patrol_dispatch";
+                        int err = mciSendString(openCmd, null, 0, IntPtr.Zero);
+                        if (err == 0)
+                        {
+                            err = mciSendString("play patrol_dispatch", null, 0, IntPtr.Zero);
+                            if (err == 0) played = true;
+                            else errMsg = "MCI play err " + err;
+                        }
+                        else
+                        {
+                            errMsg = "MCI open err " + err;
                         }
                     }
-                    if (found != null) break;
+                    catch (Exception ex)
+                    {
+                        errMsg = ex.GetType().Name + ": " + ex.Message;
+                    }
                 }
 
-                if (found == null) return;
-
-                mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero);
-                string cmd = "open \"" + found + "\" alias patrol_dispatch";
-                int err = mciSendString(cmd, null, 0, IntPtr.Zero);
-
-                if (err != 0 && found.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+                if (!played && audioWarnLogged == 0)
                 {
-                    cmd = "open \"" + found + "\" type mpegvideo alias patrol_dispatch";
-                    err = mciSendString(cmd, null, 0, IntPtr.Zero);
-                }
-
-                if (err == 0)
-                {
-                    mciSendString("play patrol_dispatch", null, 0, IntPtr.Zero);
+                    audioWarnLogged = 1;
+                    Say("Audio blocked on Black Port (" + errMsg + ")");
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (audioWarnLogged == 0)
+                {
+                    audioWarnLogged = 1;
+                    Say("Audio error: " + ex.Message);
+                }
+            }
         }
-
-        void StopAudio()
-        {
-            try { mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero); }
-            catch { }
-        }
-
-        // ---------- helpers ----------
 
         static bool Alive(Unit u)
         {
@@ -794,7 +885,9 @@ namespace PatrolBackup
 
         void OnAborted(object sender, EventArgs e)
         {
-            StopAudio();
+            try { PlaySound(null, IntPtr.Zero, 0); } catch { }
+            try { mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero); } catch { }
+
             foreach (Unit u in units)
             {
                 if (u.Officer != null && u.Officer.Exists()) u.Officer.Delete();
@@ -806,7 +899,7 @@ namespace PatrolBackup
 
         static void Say(string text)
         {
-            GTA.UI.Screen.ShowSubtitle(text, 3000);
+            GTA.UI.Screen.ShowSubtitle(text, 4000);
         }
     }
 }
