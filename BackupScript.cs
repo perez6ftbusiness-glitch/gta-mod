@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Windows.Forms;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -51,18 +50,12 @@ namespace PatrolBackup
             pool.Add(menu);
 
             Tick += OnTick;
-            KeyDown += OnKeyDown;
             Aborted += OnAborted;
 
-            Say("PatrolBackup loaded - F5 opens the menu");
+            Say("PatrolBackup loaded - press the Interaction Menu button (M / Select)");
         }
 
         // ---------- input ----------
-
-        void OnKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.KeyCode == Keys.F5) ToggleMenu();
-        }
 
         void ToggleMenu()
         {
@@ -186,6 +179,11 @@ namespace PatrolBackup
         void OnTick(object sender, EventArgs e)
         {
             pool.Process();
+
+            if (Game.IsControlJustPressed(GTA.Control.InteractionMenu))
+            {
+                ToggleMenu();
+            }
 
             for (int i = units.Count - 1; i >= 0; i--)
             {
