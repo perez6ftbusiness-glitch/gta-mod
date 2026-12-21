@@ -2,7 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -12,9 +12,6 @@ using LemonUI.Menus;
 
 public class LSPatrolEnhancement : Script
 {
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
-
     private ObjectPool pool = new ObjectPool();
     private NativeMenu mainMenu = new NativeMenu("LSPD CAD & STATION", "BACKUP, LOCKER, ARMORY & FLEET");
     private NativeMenu backupMenu = new NativeMenu("DISPATCH BACKUP", "UNITS, TRANSPORT, TOW, AIR & EMS");
@@ -29,7 +26,7 @@ public class LSPatrolEnhancement : Script
     private List<Ped> stationStaff = new List<Ped>();
 
     private int nextScan = 0, uniformPreset = 0, vestStyle = 1, beltStyle = 0, hatStyle = 0, facePreset = 0, hairPreset = 2;
-    private bool announced = false, stationReady = false, interiorLoaded = false, f7WasDown = false;
+    private bool announced = false, stationReady = false, interiorLoaded = false;
     private Ped partnerPed = null;
     private Vehicle deptCar = null;
 
@@ -49,7 +46,14 @@ public class LSPatrolEnhancement : Script
     public LSPatrolEnhancement()
     {
         SetupMenus();
+        KeyDown += OnKeyDown;
         Tick += OnTick;
+    }
+
+    private void OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.F7)
+            mainMenu.Visible = !mainMenu.Visible;
     }
     private void SetupMenus()
     {
@@ -406,20 +410,18 @@ public class LSPatrolEnhancement : Script
     {
         return w != 0xA2719263 && w != 0x3656C8C1 && w != 0x678B81B1 && w != 0x958A4A8F && w != 0x4E875F73 && w != 0xF9DCBF2D;
     }
-    private void PopulateMRPD()
+    private void UpdateStationAndMarkers(Ped me)
     {
-        Ped me = Game.Player.Character;
-        Function.Call(Hash.REQUEST_IPL, "v_int_40");
-        foreach (int dh in copDoors)
-            Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
-
         if (me.Position.DistanceTo(mrpdCenter) > 65f) { interiorLoaded = false; return; }
 
         if (!interiorLoaded)
         {
             interiorLoaded = true;
+            Function.Call(Hash.REQUEST_IPL, "v_int_40");
             int interior = Function.Call< int >(Hash.GET_INTERIOR_AT_COORDS, mrpdCenter.X, mrpdCenter.Y, mrpdCenter.Z);
             if (interior != 0) Function.Call(Hash.SET_INTERIOR_ACTIVE, interior, true);
+            foreach (int dh in copDoors)
+                Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
         }
 
         if (!stationReady || stationStaff.Count == 0 || !stationStaff[0].Exists())
@@ -429,13 +431,15 @@ public class LSPatrolEnhancement : Script
             AddStaff("s_m_y_atocop", new Vector3(441.2f, -978.9f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
             AddStaff("s_m_y_atocop", new Vector3(448.6f, -973.2f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
             AddStaff("s_f_y_cop_01", new Vector3(453.2f, -980.1f, 30.7f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
-            AddStaff("s_m_m_ciasec_01", new Vector3(440.5f, -993.8f, 30.7f), 0f, "WORLD_HUMAN_STAND_IMPATIENT", false);
             AddStaff("s_m_y_atosher", new Vector3(447.2f, -988.5f, 30.7f), 270f, "WORLD_HUMAN_COP_IDLES", false);
-            AddStaff("s_m_y_atocop", new Vector3(435.5f, -985.5f, 30.7f), 90f, "WORLD_HUMAN_CLIPBOARD", false);
             AddStaff("s_m_y_atocop", new Vector3(461.5f, -989.2f, 24.9f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
             AddStaff("s_m_y_prisoner_01", new Vector3(460.2f, -994.3f, 24.9f), 270f, "WORLD_HUMAN_STAND_IMPATIENT", true);
-            AddStaff("s_m_y_prismuscl_01", new Vector3(460.2f, -998.1f, 24.9f), 270f, "WORLD_HUMAN_LEANING", true);
         }
+    }
+
+    private void DrawStationMarkers(Ped me)
+    {
+        if (me.Position.DistanceTo(mrpdCenter) > 65f) return;
 
         World.DrawMarker(MarkerType.VerticalCylinder, lockerSpot - new Vector3(0, 0, 1f), Vector3.Zero, Vector3.Zero, new Vector3(1.1f, 1.1f, 0.8f), Color.FromArgb(160, 180, 90, 255));
         World.DrawMarker(MarkerType.VerticalCylinder, armorySpot - new Vector3(0, 0, 1f), Vector3.Zero, Vector3.Zero, new Vector3(1.1f, 1.1f, 0.8f), Color.FromArgb(160, 255, 165, 0));
@@ -477,6 +481,32 @@ public class LSPatrolEnhancement : Script
             if (isInmate) Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, true);
             p.Task.StartScenario(scenario, 0f);
             stationStaff.Add(p);
+        }
+    }
+
+    private void UpgradeAmbientCop(Ped p)
+    {
+        int mh = p.Model.Hash;
+        bool isVanillaCop = (mh == unchecked((int)0x5E3DA4A4));
+        bool isVanillaSher = (mh == unchecked((int)0xB144F9B9));
+        if (!isVanillaCop && !isVanillaSher) return;
+
+        string targetName = isVanillaCop ? "s_m_y_atocop" : "s_m_y_atosher";
+        Model tm = new Model(targetName);
+        if (!tm.IsValid) return;
+
+        Vector3 pos = p.Position;
+        float head = p.Heading;
+        Vehicle veh = p.IsInVehicle() ? p.CurrentVehicle : null;
+        VehicleSeat seat = p.SeatIndex;
+        p.Delete();
+
+        Ped np = (veh != null && veh.Exists()) ? veh.CreatePedOnSeat(seat, tm) : World.CreatePed(tm, pos, head);
+        if (np != null && np.Exists())
+        {
+            Function.Call(Hash.SET_PED_AS_COP, np.Handle, true);
+            Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, np.Handle);
+            Function.Call(Hash.GIVE_WEAPON_TO_PED, np.Handle, 0x5EF9FEC4, 120, false, true);
         }
     }
 
@@ -589,18 +619,15 @@ public class LSPatrolEnhancement : Script
             Notification.PostTicker("~b~[MRPD + Tactical Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
         }
 
-        bool f7Down = (GetAsyncKeyState(0x76) & 0x8000) != 0;
-        if (f7Down && !f7WasDown) mainMenu.Visible = !mainMenu.Visible;
-        f7WasDown = f7Down;
-
         if (pool.AreAnyVisible)
             Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 80, true);
 
-        PopulateMRPD();
+        DrawStationMarkers(me);
 
         if (Math.Sign(nextScan - Game.GameTime) == 1) return;
         nextScan = Game.GameTime + 450;
 
+        UpdateStationAndMarkers(me);
         UpdatePartnerAndBackup(me);
 
         Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
@@ -649,6 +676,12 @@ public class LSPatrolEnhancement : Script
 
             if (pType == 6)
             {
+                int mh = p.Model.Hash;
+                if (mh == unchecked((int)0x5E3DA4A4) || mh == unchecked((int)0xB144F9B9))
+                {
+                    UpgradeAmbientCop(p);
+                    continue;
+                }
                 Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, h, 46, false);
                 Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, h, 0, true);
                 Function.Call(Hash.SET_PED_COMBAT_MOVEMENT, h, 2);
@@ -702,8 +735,3 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
-
-
-
-
-
