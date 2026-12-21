@@ -48,12 +48,6 @@ public class LSPatrolEnhancement : Script
         Tick += OnTick;
     }
 
-
-  private void OnKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.F7)
-            mainMenu.Visible = !mainMenu.Visible;
-    }
     private void SetupMenus()
     {
         pool.Add(mainMenu);
