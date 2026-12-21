@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -51,11 +52,36 @@ namespace PatrolBackup
 
             Tick += OnTick;
             Aborted += OnAborted;
+            HookKeys();
 
-            Say("PatrolBackup loaded - press the Interaction Menu button (M / Select)");
+            Say("PatrolBackup loaded - press F10 for the menu");
         }
 
         // ---------- input ----------
+
+        // The KeyDown event uses a Windows Forms type that does not match this port's
+        // ScriptHookVDotNet3 at build time, so it is hooked by reflection instead.
+        void HookKeys()
+        {
+            try
+            {
+                EventInfo ev = typeof(Script).GetEvent("KeyDown");
+                MethodInfo handler = typeof(BackupScript).GetMethod(
+                    "OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
+                Delegate d = Delegate.CreateDelegate(ev.EventHandlerType, this, handler);
+                ev.AddEventHandler(this, d);
+            }
+            catch (Exception ex)
+            {
+                Say("PatrolBackup: key hook failed - " + ex.Message);
+            }
+        }
+
+        void OnKeyDown(object sender, EventArgs e)
+        {
+            object code = e.GetType().GetProperty("KeyCode").GetValue(e, null);
+            if (Convert.ToInt32(code) == 121) ToggleMenu();   // 121 = F10
+        }
 
         void ToggleMenu()
         {
@@ -179,11 +205,6 @@ namespace PatrolBackup
         void OnTick(object sender, EventArgs e)
         {
             pool.Process();
-
-            if (Game.IsControlJustPressed(GTA.Control.InteractionMenu))
-            {
-                ToggleMenu();
-            }
 
             for (int i = units.Count - 1; i >= 0; i--)
             {
