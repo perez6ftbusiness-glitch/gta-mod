@@ -18,7 +18,7 @@ public class LSPatrolEnhancement : Script
     private ObjectPool pool = new ObjectPool();
     private NativeMenu mainMenu = new NativeMenu("LSPD CAD & STATION", "BACKUP, LOCKER, ARMORY & FLEET");
     private NativeMenu backupMenu = new NativeMenu("DISPATCH BACKUP", "UNITS, TRANSPORT, TOW, AIR & EMS");
-    private NativeMenu lockerMenu = new NativeMenu("LOCKER ROOM", "EUP UNIFORMS, VESTS & PARTNER");
+    private NativeMenu lockerMenu = new NativeMenu("LOCKER ROOM", "TACTICAL ATO, AGENCY UNIFORMS & PARTNER");
     private NativeMenu armoryMenu = new NativeMenu("MRPD ARMORY", "TACTICAL WEAPONS & GEAR");
     private NativeMenu garageMenu = new NativeMenu("FLEET GARAGE", "VEHICLES & LIVERIES");
 
@@ -64,10 +64,10 @@ public class LSPatrolEnhancement : Script
         mainMenu.AddSubMenu(armoryMenu);
         mainMenu.AddSubMenu(garageMenu);
 
-        AddBackupBtn("Request Local LSPD Patrol Backup (Code 3)", "2 LSPD Officers respond & hold scene.", "police3", "s_m_y_cop_01", "PATROL");
-        AddBackupBtn("Request Sheriff Deputy Backup (Code 3)", "2 Sheriff Deputies respond in Granger SUV.", "sheriff2", "s_m_y_sheriff_01", "PATROL");
+        AddBackupBtn("Request Tactical LSPD Patrol Backup (Code 3)", "2 Tactical LSPD Officers respond & hold scene.", "police3", "s_m_y_atocop", "PATROL");
+        AddBackupBtn("Request Tactical Sheriff Backup (Code 3)", "2 Tactical Sheriff Deputies respond in Granger SUV.", "sheriff2", "s_m_y_atosher", "PATROL");
         AddBackupBtn("Request SWAT Tactical Team (NOOSE)", "4 Heavily armored SWAT operators with Rifles.", "riot", "s_m_y_swat_01", "PATROL");
-        AddBackupBtn("Request Prisoner Transport Van", "Transport van arrives & loads nearest cuffed suspect.", "policet", "s_m_y_cop_01", "TRANSPORT");
+        AddBackupBtn("Request Prisoner Transport Van", "Transport van arrives & loads nearest cuffed suspect.", "policet", "s_m_y_atocop", "TRANSPORT");
         AddBackupBtn("Request Police Tow Truck", "Tow truck arrives to hook up & clear stopped vehicle.", "towtruck", "s_m_y_construct_01", "TOW");
         AddBackupBtn("Request LSPD Air Support (Helicopter)", "Police Maverick circles overhead until Code 4.", "polmav", "s_m_m_pilot_02", "AIR");
         AddBackupBtn("Request EMS Ambulance (Paramedics)", "Paramedics arrive & revive downed peds.", "ambulance", "s_m_m_paramedic_01", "EMS");
@@ -77,18 +77,19 @@ public class LSPatrolEnhancement : Script
         itemCode4.Activated += (s, e) => DismissAllBackup();
         backupMenu.Add(itemCode4);
 
-        AddLockerBtn("EUP MP Male: LSPD Patrol Uniform + Vest & Belt", () => EquipEupOutfit(false, 0));
-        AddLockerBtn("EUP MP Male: Sheriff Deputy Uniform + Vest & Belt", () => EquipEupOutfit(false, 1));
-        AddLockerBtn("EUP MP Male: SAHP Highway Trooper Uniform", () => EquipEupOutfit(false, 2));
-        AddLockerBtn("EUP MP Male: NOOSE SWAT Tactical Gear", () => EquipEupOutfit(false, 3));
-        AddLockerBtn("EUP MP Female: LSPD / Sheriff Uniform", () => EquipEupOutfit(true, uniformPreset));
-        AddLockerBtn("Cycle EUP Tactical Vest / Plate Carrier", () => { vestStyle = (vestStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Cycle EUP Duty Belt / Holster / Radio", () => { beltStyle = (beltStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Cycle EUP Police / Sheriff Hat", () => { hatStyle = (hatStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Cycle Officer Face & Hair", () => { facePreset = (facePreset + 3) % 45; hairPreset = (hairPreset + 1) % 20; ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Spawn EUP MP Partner (Matches Your Uniform)", () => SpawnPartner("mp_m_freemode_01", false, true));
-        AddLockerBtn("Spawn LSPD Agency Ped Partner", () => SpawnPartner("s_m_y_cop_01", false, false));
-        AddLockerBtn("Spawn Sheriff Agency Ped Partner", () => SpawnPartner("s_m_y_sheriff_01", false, false));
+        AddLockerBtn("~b~Equip Tactical LSPD Officer (Add-On ATO)~s~", () => EquipPedUniform("s_m_y_atocop", "Tactical LSPD Officer"));
+        AddLockerBtn("~y~Equip Tactical Sheriff Deputy (Add-On ATO)~s~", () => EquipPedUniform("s_m_y_atosher", "Tactical Sheriff Deputy"));
+        AddLockerBtn("Equip Standard LSPD Patrol Officer", () => EquipPedUniform("s_m_y_cop_01", "LSPD Patrol Officer"));
+        AddLockerBtn("Equip Standard Sheriff Deputy", () => EquipPedUniform("s_m_y_sheriff_01", "Sheriff Deputy"));
+        AddLockerBtn("Equip SAHP Highway Trooper", () => EquipPedUniform("s_m_y_hwaycop_01", "SAHP Highway Trooper"));
+        AddLockerBtn("Equip NOOSE SWAT Operator", () => EquipPedUniform("s_m_y_swat_01", "NOOSE SWAT Operator"));
+        AddLockerBtn("Custom MP Male: LSPD / Sheriff Uniform", () => EquipEupOutfit(false, uniformPreset));
+        AddLockerBtn("Custom MP Female: LSPD / Sheriff Uniform", () => EquipEupOutfit(true, uniformPreset));
+        AddLockerBtn("Cycle Tactical Vest / Armor", () => { vestStyle = (vestStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Cycle Hat / Helmet", () => { hatStyle = (hatStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("~b~Spawn Tactical LSPD Partner (ATO)~s~", () => SpawnPartner("s_m_y_atocop", false, false));
+        AddLockerBtn("~y~Spawn Tactical Sheriff Partner (ATO)~s~", () => SpawnPartner("s_m_y_atosher", false, false));
+        AddLockerBtn("Spawn Standard LSPD Partner", () => SpawnPartner("s_m_y_cop_01", false, false));
         AddLockerBtn("Spawn K9 Police Dog Partner", () => SpawnPartner("a_c_rottweiler", true, false));
         AddLockerBtn("Dismiss Partner", () => { if (partnerPed != null && partnerPed.Exists()) partnerPed.Delete(); partnerPed = null; });
 
@@ -189,9 +190,25 @@ public class LSPatrolEnhancement : Script
         garageMenu.Add(item);
     }
 
+    private void EquipPedUniform(string modelName, string label)
+    {
+        Model m = new Model(modelName);
+        if (!m.IsValid)
+        {
+            string fallback = modelName.Contains("sher") ? "s_m_y_sheriff_01" : "s_m_y_cop_01";
+            m = new Model(fallback);
+        }
+        Game.Player.ChangeModel(m);
+        Ped me = Game.Player.Character;
+        me.Armor = 100;
+        Function.Call(Hash.SET_PED_AS_COP, me.Handle, true);
+        Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, me.Handle);
+        Notification.PostTicker("~b~[Locker Room]~s~ Equipped: " + label + "!", true);
+    }
+
     private void EquipEupOutfit(bool female, int preset)
     {
-        uniformPreset = preset;
+        uniformPreset = (preset + 1) % 4;
         string targetModel = female ? "mp_f_freemode_01" : "mp_m_freemode_01";
         if (Game.Player.Character.Model.Hash != Game.GenerateHash(targetModel))
             Game.Player.ChangeModel(new Model(targetModel));
@@ -199,8 +216,7 @@ public class LSPatrolEnhancement : Script
         me.Armor = 100;
         Function.Call(Hash.SET_PED_AS_COP, me.Handle, true);
         ApplyUniform(me);
-        string[] names = { "LSPD Patrol", "Sheriff Deputy", "SAHP Highway Trooper", "NOOSE SWAT Tactical" };
-        Notification.PostTicker("~b~[EUP Locker]~s~ Equipped: " + names[preset % 4] + "!", true);
+        Notification.PostTicker("~b~[Locker Room]~s~ Custom MP Uniform #" + (uniformPreset + 1) + " equipped!", true);
     }
 
     private void ApplyUniform(Ped p)
@@ -242,7 +258,13 @@ public class LSPatrolEnhancement : Script
     {
         if (partnerPed != null && partnerPed.Exists()) partnerPed.Delete();
         Ped me = Game.Player.Character;
-        partnerPed = World.CreatePed(new Model(modelName), me.GetOffsetPosition(new Vector3(1.8f, 0.5f, 0f)), me.Heading);
+        Model pm = new Model(modelName);
+        if (!pm.IsValid)
+        {
+            string fallback = modelName.Contains("sher") ? "s_m_y_sheriff_01" : "s_m_y_cop_01";
+            pm = new Model(fallback);
+        }
+        partnerPed = World.CreatePed(pm, me.GetOffsetPosition(new Vector3(1.8f, 0.5f, 0f)), me.Heading);
         if (partnerPed != null && partnerPed.Exists())
         {
             partnerPed.IsPersistent = true;
@@ -255,8 +277,9 @@ public class LSPatrolEnhancement : Script
                 if (isEupMp) ApplyUniform(partnerPed);
                 else
                 {
-                    Function.Call(Hash.SET_PED_RANDOM_COMPONENT_VARIATION, partnerPed.Handle, false);
-                    Function.Call(Hash.SET_PED_COMPONENT_VARIATION, partnerPed.Handle, 9, 1, 0, 0);
+                    Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, partnerPed.Handle);
+                    if (modelName == "s_m_y_cop_01" || modelName == "s_m_y_sheriff_01")
+                        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, partnerPed.Handle, 9, 1, 0, 0);
                 }
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, partnerPed.Handle, 0x5EF9FEC4, 180, false, true);
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, partnerPed.Handle, 0x83BF0278, 240, false, false);
@@ -282,6 +305,11 @@ public class LSPatrolEnhancement : Script
 
             Model vm = new Model(vModel);
             Model pm = new Model(pModel);
+            if (!pm.IsValid)
+            {
+                string fallback = pModel.Contains("sher") ? "s_m_y_sheriff_01" : "s_m_y_cop_01";
+                pm = new Model(fallback);
+            }
             if (!vm.IsValid || !pm.IsValid) { Notification.PostTicker("~r~[Dispatch]~s~ Model unavailable.", true); return; }
 
             Vehicle bv = World.CreateVehicle(vm, spawnPos, me.Heading);
@@ -300,6 +328,7 @@ public class LSPatrolEnhancement : Script
                 {
                     bp.IsPersistent = true;
                     bp.Armor = 100;
+                    Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, bp.Handle);
                     ownedEntities.Add(bp.Handle);
                     backupPeds.Add(bp);
                     if (role == "PATROL" || role == "TRANSPORT" || role == "AIR")
@@ -397,13 +426,13 @@ public class LSPatrolEnhancement : Script
         {
             stationReady = true;
             stationStaff.Clear();
-            AddStaff("s_m_y_cop_01", new Vector3(441.2f, -978.9f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
-            AddStaff("s_m_y_cop_01", new Vector3(448.6f, -973.2f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
+            AddStaff("s_m_y_atocop", new Vector3(441.2f, -978.9f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
+            AddStaff("s_m_y_atocop", new Vector3(448.6f, -973.2f, 30.7f), 180f, "WORLD_HUMAN_CLIPBOARD", false);
             AddStaff("s_f_y_cop_01", new Vector3(453.2f, -980.1f, 30.7f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
             AddStaff("s_m_m_ciasec_01", new Vector3(440.5f, -993.8f, 30.7f), 0f, "WORLD_HUMAN_STAND_IMPATIENT", false);
-            AddStaff("s_m_y_sheriff_01", new Vector3(447.2f, -988.5f, 30.7f), 270f, "WORLD_HUMAN_COP_IDLES", false);
-            AddStaff("s_m_y_cop_01", new Vector3(435.5f, -985.5f, 30.7f), 90f, "WORLD_HUMAN_CLIPBOARD", false);
-            AddStaff("s_m_y_cop_01", new Vector3(461.5f, -989.2f, 24.9f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
+            AddStaff("s_m_y_atosher", new Vector3(447.2f, -988.5f, 30.7f), 270f, "WORLD_HUMAN_COP_IDLES", false);
+            AddStaff("s_m_y_atocop", new Vector3(435.5f, -985.5f, 30.7f), 90f, "WORLD_HUMAN_CLIPBOARD", false);
+            AddStaff("s_m_y_atocop", new Vector3(461.5f, -989.2f, 24.9f), 90f, "WORLD_HUMAN_GUARD_STAND", false);
             AddStaff("s_m_y_prisoner_01", new Vector3(460.2f, -994.3f, 24.9f), 270f, "WORLD_HUMAN_STAND_IMPATIENT", true);
             AddStaff("s_m_y_prismuscl_01", new Vector3(460.2f, -998.1f, 24.9f), 270f, "WORLD_HUMAN_LEANING", true);
         }
@@ -415,7 +444,7 @@ public class LSPatrolEnhancement : Script
 
         if (me.Position.DistanceTo(lockerSpot) < 1.6f)
         {
-            GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~p~EUP Locker Room & Partner Menu~s~.");
+            GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~p~Locker Room & Partner Menu~s~.");
             if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) lockerMenu.Visible = true;
         }
         else if (me.Position.DistanceTo(armorySpot) < 1.6f)
@@ -436,7 +465,10 @@ public class LSPatrolEnhancement : Script
 
     private void AddStaff(string modelName, Vector3 pos, float heading, string scenario, bool isInmate)
     {
-        Ped p = World.CreatePed(new Model(modelName), pos, heading);
+        Model m = new Model(modelName);
+        if (!m.IsValid)
+            m = new Model(modelName.Contains("sher") ? "s_m_y_sheriff_01" : "s_m_y_cop_01");
+        Ped p = World.CreatePed(m, pos, heading);
         if (p != null && p.Exists())
         {
             p.IsPersistent = true;
@@ -554,7 +586,7 @@ public class LSPatrolEnhancement : Script
         if (!announced)
         {
             announced = true;
-            Notification.PostTicker("~b~[MRPD + EUP Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/EUP/Garage.", true);
+            Notification.PostTicker("~b~[MRPD + Tactical Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
         }
 
         bool f7Down = (GetAsyncKeyState(0x76) & 0x8000) != 0;
@@ -670,4 +702,8 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
+
+
+
+
 
