@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Windows.Forms;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -26,7 +25,7 @@ public class LSPatrolEnhancement : Script
     private List<Ped> stationStaff = new List<Ped>();
 
     private int nextScan = 0, uniformPreset = 0, vestStyle = 1, beltStyle = 0, hatStyle = 0, facePreset = 0, hairPreset = 2;
-    private bool announced = false, stationReady = false, interiorLoaded = false;
+    private bool announced = false, stationReady = false, interiorLoaded = false, f7WasDown = false;
     private Ped partnerPed = null;
     private Vehicle deptCar = null;
 
@@ -46,11 +45,11 @@ public class LSPatrolEnhancement : Script
     public LSPatrolEnhancement()
     {
         SetupMenus();
-        KeyDown += OnKeyDown;
         Tick += OnTick;
     }
 
-    private void OnKeyDown(object sender, KeyEventArgs e)
+
+  private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (e.KeyCode == Keys.F7)
             mainMenu.Visible = !mainMenu.Visible;
