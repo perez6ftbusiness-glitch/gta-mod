@@ -9,11 +9,11 @@ using LemonUI.Menus;
 
 namespace PatrolBackup
 {
-    // Controlled backup: units drive to you, park, get out, spread around the scene,
-    // hold position, and leave when dismissed. No mic needed - everything is a menu button.
+    // Controlled backup: units drive to the nearest road, park, get out, spread around
+    // the scene, hold position or follow you on foot, and leave when dismissed.
     public class BackupScript : Script
     {
-        enum UnitState { EnRoute, Arrived, OnScene, Leaving }
+        enum UnitState { EnRoute, Arrived, OnScene, Following, Leaving }
 
         class Unit
         {
@@ -21,6 +21,7 @@ namespace PatrolBackup
             public Vehicle Car;
             public UnitState State;
             public Vector3 Scene;     // where you called backup
+            public Vector3 Target;    // road point the car drives to
             public Vector3 Post;      // where this officer stands
             public int StateStart;    // GameTime when the state began
             public bool Guarding;
@@ -29,6 +30,7 @@ namespace PatrolBackup
 
         const int MaxUnits = 4;
         const int EnRouteTimeoutMs = 120000;
+        const int EnterCarWarpMs = 12000;    // after this, put the officer in the car directly
         const int LeaveTimeoutMs = 45000;
 
         readonly ObjectPool pool = new ObjectPool();
@@ -37,16 +39,22 @@ namespace PatrolBackup
 
         public BackupScript()
         {
-            var code2 = new NativeItem("Request backup - Code 2", "One unit, normal driving, no siren.");
+            var code2 = new NativeItem("Request backup - Code 2", "One unit, careful driving, no siren.");
             var code3 = new NativeItem("Request backup - Code 3", "One unit, lights and siren.");
+            var follow = new NativeItem("Officers follow me", "Officers on foot walk behind you.");
+            var hold = new NativeItem("Officers hold here", "Officers stand where they are.");
             var cancel = new NativeItem("Cancel backup", "All units return to patrol.");
 
             code2.Activated += (s, e) => { menu.Visible = false; Request(false); };
             code3.Activated += (s, e) => { menu.Visible = false; Request(true); };
+            follow.Activated += (s, e) => { menu.Visible = false; SetFollow(true); };
+            hold.Activated += (s, e) => { menu.Visible = false; SetFollow(false); };
             cancel.Activated += (s, e) => { menu.Visible = false; DismissAll(); };
 
             menu.Add(code2);
             menu.Add(code3);
+            menu.Add(follow);
+            menu.Add(hold);
             menu.Add(cancel);
             pool.Add(menu);
 
@@ -108,6 +116,10 @@ namespace PatrolBackup
                 return;
             }
 
+            // Park on the nearest road, not on your exact spot, so cars stay off lawns.
+            Vector3 target = World.GetNextPositionOnStreet(scene);
+            if (target == Vector3.Zero) target = scene;
+
             Model carModel = new Model(VehicleHash.Police2);
             Model copModel = new Model(PedHash.Cop01SMY);
             if (!carModel.Request(2000) || !copModel.Request(2000))
@@ -116,7 +128,7 @@ namespace PatrolBackup
                 return;
             }
 
-            Vehicle car = World.CreateVehicle(carModel, spawn, (scene - spawn).ToHeading());
+            Vehicle car = World.CreateVehicle(carModel, spawn, (target - spawn).ToHeading());
             if (car == null || !car.Exists())
             {
                 Say("Dispatch: could not spawn unit");
@@ -143,6 +155,10 @@ namespace PatrolBackup
             Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, cop.Handle, Game.GenerateHash("COP"));
             Function.Call(Hash.SET_PED_AS_COP, cop.Handle, true);
 
+            // Better driving: top skill, calm unless Code 3.
+            Function.Call(Hash.SET_DRIVER_ABILITY, cop.Handle, 1.0f);
+            Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, cop.Handle, code3 ? 0.5f : 0.0f);
+
             car.IsSirenActive = code3;
 
             Blip blip = car.AddBlip();
@@ -157,10 +173,10 @@ namespace PatrolBackup
             if (ground > 0f) post.Z = ground;
 
             int style = code3 ? 1074528293 : 786603;   // rushed vs normal driving flags
-            float speed = code3 ? 30f : 16f;
+            float speed = code3 ? 22f : 13f;
             Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD,
-                cop.Handle, car.Handle, scene.X, scene.Y, scene.Z,
-                speed, 0, car.Model.Hash, style, 12f, 1f);
+                cop.Handle, car.Handle, target.X, target.Y, target.Z,
+                speed, 0, car.Model.Hash, style, 8f, 0f);
 
             units.Add(new Unit
             {
@@ -168,11 +184,48 @@ namespace PatrolBackup
                 Car = car,
                 State = UnitState.EnRoute,
                 Scene = scene,
+                Target = target,
                 Post = post,
                 StateStart = Game.GameTime
             });
 
             Say(code3 ? "Backup en route - Code 3" : "Backup en route - Code 2");
+        }
+
+        void SetFollow(bool follow)
+        {
+            Ped player = Game.Player.Character;
+            int moved = 0;
+
+            for (int i = 0; i < units.Count; i++)
+            {
+                Unit u = units[i];
+                if (!Alive(u)) continue;
+                if (u.State == UnitState.EnRoute || u.State == UnitState.Leaving) continue;
+                if (u.Officer.IsInVehicle()) continue;
+
+                u.StateStart = Game.GameTime;
+                u.Guarding = false;
+                Function.Call(Hash.CLEAR_PED_TASKS, u.Officer.Handle);
+
+                if (follow)
+                {
+                    u.State = UnitState.Following;
+                    float side = (i % 2 == 0) ? -1.5f : 1.5f;
+                    float back = -2.0f - (i * 1.2f);
+                    Function.Call(Hash.TASK_FOLLOW_TO_OFFSET_OF_ENTITY,
+                        u.Officer.Handle, player.Handle, side, back, 0f, 1.5f, -1, 2.5f, true);
+                }
+                else
+                {
+                    u.State = UnitState.OnScene;
+                    u.Post = u.Officer.Position;
+                }
+                moved++;
+            }
+
+            if (moved == 0) Say("No officers on foot yet");
+            else Say(follow ? "Officers following" : "Officers holding position");
         }
 
         void DismissAll()
@@ -194,7 +247,10 @@ namespace PatrolBackup
                 u.WanderSet = false;
 
                 Function.Call(Hash.CLEAR_PED_TASKS, u.Officer.Handle);
-                u.Officer.Task.EnterVehicle(u.Car, VehicleSeat.Driver);
+                if (!u.Officer.IsInVehicle(u.Car))
+                {
+                    u.Officer.Task.EnterVehicle(u.Car, VehicleSeat.Driver);
+                }
             }
 
             Say("Backup released");
@@ -232,8 +288,8 @@ namespace PatrolBackup
             switch (u.State)
             {
                 case UnitState.EnRoute:
-                    float dist = u.Car.Position.DistanceTo(u.Scene);
-                    if (dist < 30f && u.Car.Speed < 3f)
+                    float dist = u.Car.Position.DistanceTo(u.Target);
+                    if (dist < 25f && u.Car.Speed < 3f)
                     {
                         Function.Call(Hash.TASK_LEAVE_VEHICLE, u.Officer.Handle, u.Car.Handle, 0);
                         u.State = UnitState.Arrived;
@@ -269,19 +325,31 @@ namespace PatrolBackup
                     }
                     break;
 
+                case UnitState.Following:
+                    // The follow task keeps running on its own.
+                    break;
+
                 case UnitState.Leaving:
-                    if (!u.WanderSet && u.Officer.IsInVehicle(u.Car))
+                    if (!u.WanderSet)
                     {
-                        u.Car.IsSirenActive = false;
-                        Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, u.Officer.Handle, u.Car.Handle, 14f, 786603);
-                        u.WanderSet = true;
-                        u.StateStart = now;
+                        if (u.Officer.IsInVehicle(u.Car))
+                        {
+                            u.Car.IsSirenActive = false;
+                            Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, u.Officer.Handle, u.Car.Handle, 13f, 786603);
+                            u.WanderSet = true;
+                            u.StateStart = now;
+                        }
+                        else if (now - u.StateStart > EnterCarWarpMs)
+                        {
+                            // Walking back failed - put the officer straight into the driver seat.
+                            u.Officer.SetIntoVehicle(u.Car, VehicleSeat.Driver);
+                        }
+                        else if (now - u.StateStart > LeaveTimeoutMs)
+                        {
+                            return true;
+                        }
                     }
-                    else if (u.WanderSet && now - u.StateStart > 20000)
-                    {
-                        return true;
-                    }
-                    else if (!u.WanderSet && now - u.StateStart > LeaveTimeoutMs)
+                    else if (now - u.StateStart > 20000)
                     {
                         return true;
                     }
