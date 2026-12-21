@@ -18,7 +18,7 @@ public class LSPatrolEnhancement : Script
     private ObjectPool pool = new ObjectPool();
     private NativeMenu mainMenu = new NativeMenu("LSPD CAD & STATION", "BACKUP, LOCKER, ARMORY & FLEET");
     private NativeMenu backupMenu = new NativeMenu("DISPATCH BACKUP", "UNITS, TRANSPORT, TOW, AIR & EMS");
-    private NativeMenu lockerMenu = new NativeMenu("LOCKER ROOM", "UNIFORMS, VESTS & PARTNER");
+    private NativeMenu lockerMenu = new NativeMenu("LOCKER ROOM", "EUP UNIFORMS, VESTS & PARTNER");
     private NativeMenu armoryMenu = new NativeMenu("MRPD ARMORY", "TACTICAL WEAPONS & GEAR");
     private NativeMenu garageMenu = new NativeMenu("FLEET GARAGE", "VEHICLES & LIVERIES");
 
@@ -77,16 +77,19 @@ public class LSPatrolEnhancement : Script
         itemCode4.Activated += (s, e) => DismissAllBackup();
         backupMenu.Add(itemCode4);
 
-        AddLockerBtn("Uniform: Modded LSPD Officer (Full Belt & Vest)", () => SetAgencyPed("s_m_y_cop_01"));
-        AddLockerBtn("Uniform: Blaine County Sheriff (Vest & Hat)", () => SetAgencyPed("s_m_y_sheriff_01"));
-        AddLockerBtn("Uniform: SAHP Highway Patrol", () => SetAgencyPed("s_m_y_hwaycop_01"));
-        AddLockerBtn("Uniform: NOOSE SWAT Tactical", () => SetAgencyPed("s_m_y_swat_01"));
-        AddLockerBtn("Switch to Custom MP Male (For EUP Mod)", () => { Game.Player.ChangeModel(new Model("mp_m_freemode_01")); ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Switch to Custom MP Female (For EUP Mod)", () => { Game.Player.ChangeModel(new Model("mp_f_freemode_01")); ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Cycle Vest / Gear / Hat Variation", () => { vestStyle = (vestStyle + 1) % 4; hatStyle = (hatStyle + 1) % 4; ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Spawn LSPD Partner (Full Uniform & Belt)", () => SpawnPartner("s_m_y_cop_01", false));
-        AddLockerBtn("Spawn Sheriff Partner (Full Uniform & Belt)", () => SpawnPartner("s_m_y_sheriff_01", false));
-        AddLockerBtn("Spawn K9 Police Dog Partner", () => SpawnPartner("a_c_rottweiler", true));
+        AddLockerBtn("EUP MP Male: LSPD Patrol Uniform + Vest & Belt", () => EquipEupOutfit(false, 0));
+        AddLockerBtn("EUP MP Male: Sheriff Deputy Uniform + Vest & Belt", () => EquipEupOutfit(false, 1));
+        AddLockerBtn("EUP MP Male: SAHP Highway Trooper Uniform", () => EquipEupOutfit(false, 2));
+        AddLockerBtn("EUP MP Male: NOOSE SWAT Tactical Gear", () => EquipEupOutfit(false, 3));
+        AddLockerBtn("EUP MP Female: LSPD / Sheriff Uniform", () => EquipEupOutfit(true, uniformPreset));
+        AddLockerBtn("Cycle EUP Tactical Vest / Plate Carrier", () => { vestStyle = (vestStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Cycle EUP Duty Belt / Holster / Radio", () => { beltStyle = (beltStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Cycle EUP Police / Sheriff Hat", () => { hatStyle = (hatStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Cycle Officer Face & Hair", () => { facePreset = (facePreset + 3) % 45; hairPreset = (hairPreset + 1) % 20; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Spawn EUP MP Partner (Matches Your Uniform)", () => SpawnPartner("mp_m_freemode_01", false, true));
+        AddLockerBtn("Spawn LSPD Agency Ped Partner", () => SpawnPartner("s_m_y_cop_01", false, false));
+        AddLockerBtn("Spawn Sheriff Agency Ped Partner", () => SpawnPartner("s_m_y_sheriff_01", false, false));
+        AddLockerBtn("Spawn K9 Police Dog Partner", () => SpawnPartner("a_c_rottweiler", true, false));
         AddLockerBtn("Dismiss Partner", () => { if (partnerPed != null && partnerPed.Exists()) partnerPed.Delete(); partnerPed = null; });
 
         AddArmoryBtn("Equip Full Duty Belt + Rifle + 100% Armor", 0, 0);
@@ -186,14 +189,18 @@ public class LSPatrolEnhancement : Script
         garageMenu.Add(item);
     }
 
-    private void SetAgencyPed(string modelName)
+    private void EquipEupOutfit(bool female, int preset)
     {
-        Game.Player.ChangeModel(new Model(modelName));
+        uniformPreset = preset;
+        string targetModel = female ? "mp_f_freemode_01" : "mp_m_freemode_01";
+        if (Game.Player.Character.Model.Hash != Game.GenerateHash(targetModel))
+            Game.Player.ChangeModel(new Model(targetModel));
         Ped me = Game.Player.Character;
         me.Armor = 100;
         Function.Call(Hash.SET_PED_AS_COP, me.Handle, true);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, me.Handle, 9, vestStyle % 2, 0, 0);
-        Notification.PostTicker("~b~[Locker]~s~ Agency uniform equipped!", true);
+        ApplyUniform(me);
+        string[] names = { "LSPD Patrol", "Sheriff Deputy", "SAHP Highway Trooper", "NOOSE SWAT Tactical" };
+        Notification.PostTicker("~b~[EUP Locker]~s~ Equipped: " + names[preset % 4] + "!", true);
     }
 
     private void ApplyUniform(Ped p)
@@ -209,23 +216,29 @@ public class LSPatrolEnhancement : Script
             return;
         }
         bool isFemale = (mh == unchecked((int)0x9C9EFFD8));
-        int[] tops = { 55, 53, 26, 50 };
+        int[] tops = { 55, 220, 222, 50 };
+        int[] topTex = { 0, 0, 0, 0 };
         int[] arms = { 0, 11, 11, 17 };
-        int[] pants = { 31, 31, 25, 87 };
-        int[] vests = { 0, 10, 11, 16 };
-        int[] belts = { 58, 122, 129, 15 };
+        int[] pants = { 35, 35, 33, 87 };
+        int[] pantTex = { 0, 1, 0, 0 };
+        int[] vests = { 0, 11, 12, 16, 15 };
+        int[] belts = { 58, 122, 129, 130, 15 };
+        int[] hats = { -1, 46, 13, 18, 117 };
         int idx = uniformPreset % 4;
 
         Function.Call(Hash.SET_PED_HEAD_BLEND_DATA, h, facePreset, facePreset, 0, facePreset, facePreset, 0, 0.5f, 0.5f, 0f, false);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 2, hairPreset, 0, 0);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 3, isFemale ? 14 : arms[idx], 0, 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 4, pants[idx], idx == 2 ? 1 : 0, 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 6, 24, 0, 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 8, belts[beltStyle % 4], 0, 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 9, vests[vestStyle % 4], 0, 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 11, tops[idx], idx == 2 ? 1 : 0, 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 4, pants[idx], pantTex[idx], 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 6, 25, 0, 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 8, belts[beltStyle % 5], 0, 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 9, vests[vestStyle % 5], 0, 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 11, tops[idx], topTex[idx], 0);
+        int hatId = hats[hatStyle % 5];
+        if (hatId < 0) Function.Call(Hash.CLEAR_PED_PROP, h, 0);
+        else Function.Call(Hash.SET_PED_PROP_INDEX, h, 0, hatId, 0, true);
     }
-    private void SpawnPartner(string modelName, bool isK9)
+    private void SpawnPartner(string modelName, bool isK9, bool isEupMp)
     {
         if (partnerPed != null && partnerPed.Exists()) partnerPed.Delete();
         Ped me = Game.Player.Character;
@@ -239,8 +252,12 @@ public class LSPatrolEnhancement : Script
             Function.Call(Hash.SET_PED_AS_COP, partnerPed.Handle, true);
             if (!isK9)
             {
-                Function.Call(Hash.SET_PED_RANDOM_COMPONENT_VARIATION, partnerPed.Handle, false);
-                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, partnerPed.Handle, 9, 1, 0, 0);
+                if (isEupMp) ApplyUniform(partnerPed);
+                else
+                {
+                    Function.Call(Hash.SET_PED_RANDOM_COMPONENT_VARIATION, partnerPed.Handle, false);
+                    Function.Call(Hash.SET_PED_COMPONENT_VARIATION, partnerPed.Handle, 9, 1, 0, 0);
+                }
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, partnerPed.Handle, 0x5EF9FEC4, 180, false, true);
                 Function.Call(Hash.GIVE_WEAPON_TO_PED, partnerPed.Handle, 0x83BF0278, 240, false, false);
             }
@@ -398,7 +415,7 @@ public class LSPatrolEnhancement : Script
 
         if (me.Position.DistanceTo(lockerSpot) < 1.6f)
         {
-            GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~p~Locker Room & Partner Menu~s~.");
+            GTA.UI.Screen.ShowHelpTextThisFrame("Press ~INPUT_CONTEXT~ (E) to open ~p~EUP Locker Room & Partner Menu~s~.");
             if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 51)) lockerMenu.Visible = true;
         }
         else if (me.Position.DistanceTo(armorySpot) < 1.6f)
@@ -537,7 +554,7 @@ public class LSPatrolEnhancement : Script
         if (!announced)
         {
             announced = true;
-            Notification.PostTicker("~b~[MRPD + Custom Backup/EMS + Locker]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
+            Notification.PostTicker("~b~[MRPD + EUP Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/EUP/Garage.", true);
         }
 
         bool f7Down = (GetAsyncKeyState(0x76) & 0x8000) != 0;
@@ -653,7 +670,4 @@ public class LSPatrolEnhancement : Script
         }
     }
 }
-
-
-
 
