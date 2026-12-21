@@ -968,7 +968,7 @@ namespace PatrolBackup
                     if (!u.Guarding && u.Officer.Position.DistanceTo(u.Post) < 2.2f)
                     {
                         u.Officer.Task.GuardCurrentPosition();
-                        Function.Call(Hash.PLAY_AMBIENT_SPEECH1, u.Officer.Handle, "GENERIC_CURSE_MED", "SPEECH_PARAMS_FORCE_NORMAL");
+                        Function.Call(Hash.PLAY_PED_AMBIENT_SPEECH_NATIVE, u.Officer.Handle, "GENERIC_CURSE_MED", "SPEECH_PARAMS_FORCE_NORMAL");
                         u.Guarding = true;
                     }
                     else if (!u.Guarding && now - u.StateStart > 10000)
