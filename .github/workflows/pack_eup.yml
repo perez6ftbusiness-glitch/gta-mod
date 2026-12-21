@@ -27,22 +27,7 @@ jobs:
           git clone --depth 1 "https://github.com""/dexyfex/CodeWalker.git" cw
           mkdir -p packer && cd packer
           dotnet new console -n RpfPacker
-          cat << 'EOF' > RpfPacker/RpfPacker.csproj
-          <Project Sdk="Microsoft.NET.Sdk">
-            <PropertyGroup>
-              <OutputType>Exe</OutputType>
-              <TargetFramework>net8.0</TargetFramework>
-              <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-            </PropertyGroup>
-            <ItemGroup>
-              <Compile Include="../cw/CodeWalker.Core/GameFiles/RpfFile.cs" />
-              <Compile Include="../cw/CodeWalker.Core/GameFiles/Resources/ResourceData.cs" />
-              <Compile Include="../cw/CodeWalker.Core/Utils/JenkGen.cs" />
-              <Compile Include="../cw/CodeWalker.Core/Utils/JenkIndex.cs" />
-              <Compile Include="../cw/CodeWalker.Core/Utils/Utils.cs" />
-            </ItemGroup>
-          </Project>
-          EOF
+          dotnet add RpfPacker/RpfPacker.csproj reference ../cw/CodeWalker.Core/CodeWalker.Core.csproj
           cat << 'EOF' > RpfPacker/Program.cs
           using System;
           using System.IO;
