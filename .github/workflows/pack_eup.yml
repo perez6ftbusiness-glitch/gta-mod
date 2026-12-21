@@ -24,7 +24,7 @@ jobs:
 
       - name: Clone CodeWalker Core & Pack RPF7
         run: |
-          git clone --depth 1 https://github.com cw
+          git clone --depth 1 "https://github.com""/dexyfex/CodeWalker.git" cw
           mkdir -p packer && cd packer
           dotnet new console -n RpfPacker
           cat << 'EOF' > RpfPacker/RpfPacker.csproj
