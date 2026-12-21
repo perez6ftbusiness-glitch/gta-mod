@@ -29,7 +29,7 @@ public class LSPatrolEnhancement : Script
     private List<Ped> stationStaff = new List<Ped>();
 
     private int nextScan = 0, uniformPreset = 0, vestStyle = 1, beltStyle = 0, hatStyle = 0, facePreset = 0, hairPreset = 2;
-    private bool announced = false, stationReady = false, f9WasDown = false;
+    private bool announced = false, stationReady = false, interiorLoaded = false, f9WasDown = false;
     private Ped partnerPed = null;
     private Vehicle deptCar = null;
 
@@ -69,7 +69,7 @@ public class LSPatrolEnhancement : Script
         AddBackupBtn("Request Field Supervisor (Lieutenant)", "Supervisor arrives on scene with clipboard & debriefs.", VehicleHash.Police4, PedHash.Cop01SMY, false, true);
         AddBackupBtn("Request SWAT Tactical Team (NOOSE)", "4 Heavily armored SWAT operators with Carbine Rifles.", VehicleHash.Riot, PedHash.Swat01SMY, false, false);
         AddBackupBtn("Request EMS Ambulance (Paramedics)", "Paramedics arrive, revive downed peds & hold until Code 4.", VehicleHash.Ambulance, PedHash.Paramedic01SMM, true, false);
-        AddBackupBtn("Request Coroner Van (Fatal Scene)", "Coroners arrive in Speedo van to clear fatal scenes.", VehicleHash.Speedo, PedHash.Scientist01SMM, true, false);
+        AddBackupBtn("Request Coroner Van (Fatal Scene)", "Coroners arrive in Speedo van, exit & clear fatal scenes.", VehicleHash.Speedo, PedHash.Scientist01SMM, true, false);
 
         var itemCode4 = new NativeItem("~g~Call Code 4 (Dismiss All Backup & EMS)~s~", "Orders all responding units & EMS to pack up and leave scene.");
         itemCode4.Activated += (s, e) => DismissAllBackup();
@@ -77,9 +77,9 @@ public class LSPatrolEnhancement : Script
 
         AddLockerBtn("Switch Character to Custom MP Male", () => { Game.Player.ChangeModel(new Model(PedHash.FreemodeMale01)); ApplyUniform(Game.Player.Character); });
         AddLockerBtn("Switch Character to Custom MP Female", () => { Game.Player.ChangeModel(new Model(PedHash.FreemodeFemale01)); ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Cycle Agency Uniform (8 Presets: LSPD/Sheriff/SAHP/SWAT/Detective)", () => { uniformPreset = (uniformPreset + 1) % 8; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Cycle Agency Uniform (LSPD / Sheriff / SAHP / SWAT / Detective)", () => { uniformPreset = (uniformPreset + 1) % 6; ApplyUniform(Game.Player.Character); });
         AddLockerBtn("Cycle Body Armor & Tactical Vest", () => { vestStyle = (vestStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
-        AddLockerBtn("Cycle Duty Belt, Holster & Radio Pouch", () => { beltStyle = (beltStyle + 1) % 4; ApplyUniform(Game.Player.Character); });
+        AddLockerBtn("Cycle Duty Belt, Holster & Radio Gear", () => { beltStyle = (beltStyle + 1) % 4; ApplyUniform(Game.Player.Character); });
         AddLockerBtn("Cycle Police Cap / Sheriff Hat / SWAT Helmet", () => { hatStyle = (hatStyle + 1) % 5; ApplyUniform(Game.Player.Character); });
         AddLockerBtn("Cycle Character Face & Hair", () => { facePreset = (facePreset + 1) % 8; hairPreset = (hairPreset + 1) % 10; ApplyUniform(Game.Player.Character); });
         AddLockerBtn("Spawn Custom Partner (Matches Your Uniform & Vest)", () => SpawnCustomPartner(false));
@@ -189,26 +189,27 @@ public class LSPatrolEnhancement : Script
         if (p == null || !p.Exists()) return;
         int h = p.Handle;
         bool isFemale = (p.Model.Hash == unchecked((int)0x9C9EFFD8));
-        string[] names = { "LSPD Short Sleeve", "LSPD Long Sleeve", "LSPD Tactical Polo", "BCSO Sheriff Khaki", "LSSD Sheriff Green", "SAHP Highway Patrol", "NOOSE SWAT Tactical", "Detective Suit" };
-        int[] tops = { 55, 53, 220, 26, 26, 50, 50, 4 };
-        int[] topTex = { 0, 0, 0, 1, 2, 0, 1, 0 };
-        int[] pants = { 35, 35, 35, 25, 25, 33, 87, 10 };
-        int[] pantTex = { 0, 0, 0, 1, 2, 0, 0, 0 };
+        string[] names = { "LSPD Short Sleeve", "LSPD Long Sleeve", "Sheriff Khaki/Green", "SAHP Highway Patrol", "NOOSE SWAT Tactical", "Detective Suit" };
+        int[] tops = { 55, 53, 26, 50, 50, 4 };
+        int[] topTex = { 0, 0, 1, 0, 1, 0 };
+        int[] arms = { 0, 11, 11, 11, 17, 4 };
+        int[] pants = { 31, 31, 25, 33, 87, 10 };
+        int[] pantTex = { 0, 0, 1, 0, 0, 0 };
         int[] vests = { 0, 10, 11, 12, 16 };
         int[] belts = { 58, 122, 129, 15 };
         int[] hats = { -1, 46, 13, 10, 39 };
 
         Function.Call(Hash.SET_PED_HEAD_BLEND_DATA, h, facePreset, facePreset, 0, facePreset, facePreset, 0, 0.5f, 0.5f, 0f, false);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 2, hairPreset, 0, 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 3, isFemale ? 14 : 0, 0, 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 3, isFemale ? 14 : arms[uniformPreset], 0, 0);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 4, pants[uniformPreset], pantTex[uniformPreset], 0);
-        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 6, 25, 0, 0);
+        Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 6, 24, 0, 0);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 8, belts[beltStyle], 0, 0);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 9, vests[vestStyle], vestStyle == 2 ? 1 : 0, 0);
         Function.Call(Hash.SET_PED_COMPONENT_VARIATION, h, 11, tops[uniformPreset], topTex[uniformPreset], 0);
 
         if (hats[hatStyle] == -1) Function.Call(Hash.CLEAR_PED_PROP, h, 0);
-        else Function.Call(Hash.SET_PED_PROP_INDEX, h, 0, hats[hatStyle], uniformPreset == 3 ? 1 : 0, true);
+        else Function.Call(Hash.SET_PED_PROP_INDEX, h, 0, hats[hatStyle], uniformPreset == 2 ? 1 : 0, true);
 
         if (p == Game.Player.Character)
             Notification.PostTicker("~b~[Locker]~s~ Outfit: ~y~" + names[uniformPreset] + "~s~ | Vest #" + vestStyle + " | Belt #" + (beltStyle + 1), true);
@@ -222,11 +223,10 @@ public class LSPatrolEnhancement : Script
         if (partnerPed != null && partnerPed.Exists())
         {
             partnerPed.IsPersistent = true;
+            partnerPed.BlockPermanentEvents = true;
             ownedEntities.Add(partnerPed.Handle);
             partnerPed.Armor = 100;
             Function.Call(Hash.SET_PED_AS_COP, partnerPed.Handle, true);
-            Function.Call(Hash.SET_PED_AS_GROUP_MEMBER, partnerPed.Handle, Function.Call< int >(Hash.GET_PED_GROUP_INDEX, me.Handle));
-            Function.Call(Hash.SET_PED_NEVER_LEAVES_GROUP, partnerPed.Handle, true);
             if (!isK9)
             {
                 facePreset = (facePreset + 2) % 8;
@@ -285,29 +285,32 @@ public class LSPatrolEnhancement : Script
 
     private void DismissAllBackup()
     {
-        foreach (Ped p in backupPeds)
-        {
-            if (p != null && p.Exists())
-            {
-                p.BlockPermanentEvents = false;
-                p.Task.ClearAll();
-                if (p.LastVehicle != null && p.LastVehicle.Exists())
-                    p.Task.EnterVehicle(p.LastVehicle, VehicleSeat.Any);
-            }
-        }
         foreach (Vehicle v in backupVehicles)
         {
             if (v != null && v.Exists())
             {
                 v.IsSirenActive = false;
                 v.IsPersistent = false;
-                if (v.Driver != null && v.Driver.Exists())
-                    v.Driver.Task.CruiseWithVehicle(v, 16f, DrivingStyle.Normal);
+                Ped drv = null;
+                foreach (Ped p in backupPeds)
+                {
+                    if (p != null && p.Exists())
+                    {
+                        p.BlockPermanentEvents = false;
+                        p.IsPersistent = false;
+                        p.Task.ClearAll();
+                        if (drv == null) { drv = p; p.SetIntoVehicle(v, VehicleSeat.Driver); }
+                        else if (v.IsSeatFree(VehicleSeat.Passenger)) p.SetIntoVehicle(v, VehicleSeat.Passenger);
+                        else p.Delete();
+                    }
+                }
+                if (drv != null && drv.Exists())
+                    Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, drv.Handle, v.Handle, 18f, 786603);
             }
         }
         backupPeds.Clear();
         backupVehicles.Clear();
-        Notification.PostTicker("~g~[Dispatch Code 4]~s~ All backup & EMS units cleared from scene.", true);
+        Notification.PostTicker("~g~[Dispatch Code 4]~s~ All backup, EMS & Coroner units dismissed!", true);
     }
 
     private bool IsSwat(Ped p)
@@ -323,17 +326,18 @@ public class LSPatrolEnhancement : Script
     private void PopulateMRPD()
     {
         Ped me = Game.Player.Character;
-        int interior = Function.Call< int >(Hash.GET_INTERIOR_AT_COORDS, mrpdCenter.X, mrpdCenter.Y, mrpdCenter.Z);
-        if (interior != 0)
-        {
-            Function.Call(Hash.SET_INTERIOR_ACTIVE, interior, true);
-            Function.Call(Hash.REFRESH_INTERIOR, interior);
-        }
         Function.Call(Hash.REQUEST_IPL, "v_int_40");
         foreach (int dh in copDoors)
             Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, dh, me.Position.X, me.Position.Y, me.Position.Z, false, 0f, false);
 
-        if (me.Position.DistanceTo(mrpdCenter) > 65f) return;
+        if (me.Position.DistanceTo(mrpdCenter) > 65f) { interiorLoaded = false; return; }
+
+        if (!interiorLoaded)
+        {
+            interiorLoaded = true;
+            int interior = Function.Call< int >(Hash.GET_INTERIOR_AT_COORDS, mrpdCenter.X, mrpdCenter.Y, mrpdCenter.Z);
+            if (interior != 0) Function.Call(Hash.SET_INTERIOR_ACTIVE, interior, true);
+        }
 
         if (!stationReady || stationStaff.Count == 0 || !stationStaff[0].Exists())
         {
@@ -387,14 +391,34 @@ public class LSPatrolEnhancement : Script
         }
     }
 
-    private void UpdateBackupUnits(Ped me)
+    private void UpdatePartnerAndBackup(Ped me)
     {
+        if (partnerPed != null && partnerPed.Exists() && !partnerPed.IsDead)
+        {
+            if (me.IsInVehicle())
+            {
+                Vehicle v = me.CurrentVehicle;
+                if (!partnerPed.IsInVehicle(v))
+                {
+                    if (partnerPed.Position.DistanceTo(v.Position) < 12f)
+                        partnerPed.Task.EnterVehicle(v, VehicleSeat.Passenger);
+                    else
+                        partnerPed.SetIntoVehicle(v, VehicleSeat.Passenger);
+                }
+            }
+            else
+            {
+                if (partnerPed.IsInVehicle()) partnerPed.Task.LeaveVehicle();
+                else if (partnerPed.Position.DistanceTo(me.Position) > 4.5f && !partnerPed.IsInCombat)
+                    partnerPed.Task.FollowToOffsetFromEntity(me, new Vector3(1.5f, -1.8f, 0f), 2.0f, -1, 1.5f, true);
+            }
+        }
+
         for (int i = backupVehicles.Count - 1; i >= 0; i--)
         {
             Vehicle bv = backupVehicles[i];
             if (bv == null || !bv.Exists()) { backupVehicles.RemoveAt(i); continue; }
-            float d = bv.Position.DistanceTo(me.Position);
-            if (d < 16f && bv.IsSirenActive)
+            if (bv.Position.DistanceTo(me.Position) < 18f)
             {
                 bv.IsSirenActive = false;
                 foreach (Ped occ in bv.Occupants)
@@ -407,32 +431,34 @@ public class LSPatrolEnhancement : Script
                 }
             }
         }
+
         foreach (Ped bp in backupPeds)
         {
             if (bp == null || !bp.Exists() || bp.IsDead || bp.IsInVehicle()) continue;
-            if (bp.Model.Hash == unchecked((int)0xB353629E))
+            int mh = bp.Model.Hash;
+            if (mh == unchecked((int)0xB353629E) || mh == unchecked((int)0x4117D39B))
             {
                 foreach (Ped dead in World.GetNearbyPeds(bp, 25f))
                 {
                     if (dead != null && dead.Exists() && dead.IsDead && !dead.IsPlayer)
                     {
-                        if (bp.Position.DistanceTo(dead.Position) > 2.2f)
-                            bp.Task.RunTo(dead.Position);
+                        if (bp.Position.DistanceTo(dead.Position) > 2.2f) bp.Task.RunTo(dead.Position);
+                        else if (mh == unchecked((int)0xB353629E))
+                        {
+                            dead.Resurrect(); dead.Health = 150; dead.Task.ClearAll();
+                            Notification.PostTicker("~g~[EMS Paramedic]~s~ Patient stabilized on scene.", true);
+                        }
                         else
                         {
-                            dead.Resurrect();
-                            dead.Health = 150;
-                            dead.Task.ClearAll();
-                            Notification.PostTicker("~g~[EMS Paramedic]~s~ Patient stabilized on scene (holding until Code 4).", true);
+                            dead.Delete();
+                            Notification.PostTicker("~b~[Coroner]~s~ Body cleared from scene (holding until Code 4).", true);
                         }
                         break;
                     }
                 }
             }
             else if (bp.Position.DistanceTo(me.Position) > 6f && !bp.IsInCombat)
-            {
                 bp.Task.FollowToOffsetFromEntity(me, new Vector3(2.0f, -2.5f, 0f), 2.2f, -1, 1.5f, true);
-            }
         }
     }
     private void OnTick(object sender, EventArgs e)
@@ -459,7 +485,7 @@ public class LSPatrolEnhancement : Script
         if (Math.Sign(nextScan - Game.GameTime) == 1) return;
         nextScan = Game.GameTime + 450;
 
-        UpdateBackupUnits(me);
+        UpdatePartnerAndBackup(me);
 
         Vehicle myCar = me.IsInVehicle() ? me.CurrentVehicle : me.LastVehicle;
         bool lightsOn = myCar != null && myCar.Exists() && myCar.IsSirenActive;
