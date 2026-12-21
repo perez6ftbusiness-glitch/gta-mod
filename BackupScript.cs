@@ -41,7 +41,7 @@ namespace PatrolBackup
             public string InsuranceCompany;
             public string PolicyNumber;
             public bool Wanted;
-            public int Archetype; // 0 cooperative, 1 nervous, 2 aggressive, 3 wanted
+            public int Archetype;
             public int SkinR, SkinG, SkinB;
             public int HairR, HairG, HairB;
             public int ShirtR, ShirtG, ShirtB;
@@ -79,7 +79,6 @@ namespace PatrolBackup
         string dispatchMessage = "";
         int dispatchMessageUntil;
 
-        // Traffic stop state
         Vehicle stopVehicle;
         Vector3 stopTarget;
         float stopHeading;
@@ -90,13 +89,11 @@ namespace PatrolBackup
         int hornHoldStart;
         int hornCooldownUntil;
 
-        // Suspect state
         Ped activePed;
         Ped cuffedPed;
         int cuffAnimAppliedAt;
         Vehicle activeVehicle;
 
-        // Overlays
         DocCardType activeCard = DocCardType.None;
         SuspectProfile shownProfile;
         int cardUntil;
@@ -133,24 +130,24 @@ namespace PatrolBackup
             var hold = new NativeItem("Officers hold here", "Hold current position.");
             var cancel = new NativeItem("Cancel backup", "All units return to patrol.");
 
-            clockIn.Activated += (s, e) => { menu.Visible = false; ClockIn(); };
-            clockOut.Activated += (s, e) => { menu.Visible = false; ClockOut(); };
-            trafficStop.Activated += (s, e) => { menu.Visible = false; DoTrafficStop(); };
-            askLicense.Activated += (s, e) => { menu.Visible = false; DoAskDocument(DocCardType.License); };
-            askReg.Activated += (s, e) => { menu.Visible = false; DoAskDocument(DocCardType.Registration); };
-            askIns.Activated += (s, e) => { menu.Visible = false; DoAskDocument(DocCardType.Insurance); };
-            qStop.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(0); };
-            qHeading.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(1); };
-            qWeapons.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(2); };
-            qDrink.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(3); };
-            frisk.Activated += (s, e) => { menu.Visible = false; DoFrisk(); };
-            cuff.Activated += (s, e) => { menu.Visible = false; DoCuff(); };
-            release.Activated += (s, e) => { menu.Visible = false; DoRelease(); };
-            code2.Activated += (s, e) => { menu.Visible = false; Request(false); };
-            code3.Activated += (s, e) => { menu.Visible = false; Request(true); };
-            follow.Activated += (s, e) => { menu.Visible = false; SetFollow(true); };
-            hold.Activated += (s, e) => { menu.Visible = false; SetFollow(false); };
-            cancel.Activated += (s, e) => { menu.Visible = false; DismissAll(); };
+            clockIn.Activated += (s, e) => { menu.Visible = false; Safe(ClockIn); };
+            clockOut.Activated += (s, e) => { menu.Visible = false; Safe(ClockOut); };
+            trafficStop.Activated += (s, e) => { menu.Visible = false; Safe(DoTrafficStop); };
+            askLicense.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskDocument(DocCardType.License)); };
+            askReg.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskDocument(DocCardType.Registration)); };
+            askIns.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskDocument(DocCardType.Insurance)); };
+            qStop.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskQuestion(0)); };
+            qHeading.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskQuestion(1)); };
+            qWeapons.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskQuestion(2)); };
+            qDrink.Activated += (s, e) => { menu.Visible = false; Safe(() => DoAskQuestion(3)); };
+            frisk.Activated += (s, e) => { menu.Visible = false; Safe(DoFrisk); };
+            cuff.Activated += (s, e) => { menu.Visible = false; Safe(DoCuff); };
+            release.Activated += (s, e) => { menu.Visible = false; Safe(DoRelease); };
+            code2.Activated += (s, e) => { menu.Visible = false; Safe(() => Request(false)); };
+            code3.Activated += (s, e) => { menu.Visible = false; Safe(() => Request(true)); };
+            follow.Activated += (s, e) => { menu.Visible = false; Safe(() => SetFollow(true)); };
+            hold.Activated += (s, e) => { menu.Visible = false; Safe(() => SetFollow(false)); };
+            cancel.Activated += (s, e) => { menu.Visible = false; Safe(DismissAll); };
 
             foreach (NativeItem item in new[] { clockIn, clockOut, trafficStop, askLicense, askReg, askIns,
                 qStop, qHeading, qWeapons, qDrink, frisk, cuff, release, code2, code3, follow, hold, cancel })
@@ -176,13 +173,30 @@ namespace PatrolBackup
             }
         }
 
-        // ---------- setup and save ----------
+        // Runs an action and shows any error as a subtitle instead of crashing the game.
+        void Safe(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                Say("PatrolBackup error: " + ex.Message);
+            }
+        }
 
         void PreloadAnimDicts()
         {
-            Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arrest_paired");
-            Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arresting");
+            try
+            {
+                Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arrest_paired");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arresting");
+            }
+            catch { }
         }
+
+        // ---------- save and load ----------
 
         void LoadDuty()
         {
@@ -291,14 +305,14 @@ namespace PatrolBackup
 
                 if (on)
                 {
-                    Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, player.Handle, Game.GenerateHash("COP"));
+                    Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, player.Handle, (Hash)(uint)Game.GenerateHash("COP"));
                     Function.Call(Hash.SET_PED_AS_COP, player.Handle, true);
                     Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, true);
                     Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
                 }
                 else
                 {
-                    Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, player.Handle, Game.GenerateHash("PLAYER"));
+                    Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, player.Handle, (Hash)(uint)Game.GenerateHash("PLAYER"));
                     Function.Call(Hash.SET_PED_AS_COP, player.Handle, false);
                     Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, false);
                 }
@@ -331,8 +345,12 @@ namespace PatrolBackup
 
         void OnKeyDown(object sender, EventArgs e)
         {
-            object code = e.GetType().GetProperty("KeyCode").GetValue(e, null);
-            if (Convert.ToInt32(code) == 121) menu.Visible = !menu.Visible; // F10
+            try
+            {
+                object code = e.GetType().GetProperty("KeyCode").GetValue(e, null);
+                if (Convert.ToInt32(code) == 121) menu.Visible = !menu.Visible; // F10
+            }
+            catch { }
         }
 
         bool IsHornHeld()
@@ -439,7 +457,7 @@ namespace PatrolBackup
             cop.BlockPermanentEvents = true;
             Function.Call(Hash.SET_PED_KEEP_TASK, cop.Handle, true);
             cop.Weapons.Give(WeaponHash.Pistol, 100, true, true);
-            Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, cop.Handle, Game.GenerateHash("COP"));
+            Function.Call(Hash.SET_PED_RELATIONSHIP_GROUP_HASH, cop.Handle, (Hash)(uint)Game.GenerateHash("COP"));
             Function.Call(Hash.SET_PED_AS_COP, cop.Handle, true);
             Function.Call(Hash.SET_DRIVER_ABILITY, cop.Handle, 1.0f);
             Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, cop.Handle, code3 ? 0.25f : 0.0f);
@@ -554,8 +572,6 @@ namespace PatrolBackup
 
         // ---------- traffic stop ----------
 
-        // Finds the curb on the right side of the road lane the suspect car is in,
-        // facing the same way the car is traveling.
         bool FindCurbSpotForVehicle(Vehicle v, out Vector3 spot, out float heading)
         {
             spot = Vector3.Zero;
@@ -699,7 +715,6 @@ namespace PatrolBackup
             }
             else if (elapsed > 9000)
             {
-                // Too slow or stuck: place the car at the curb spot so it still pulls over.
                 stopVehicle.Position = stopTarget;
                 stopVehicle.Heading = stopHeading;
                 FinishTrafficStop(stopVehicle);
@@ -710,7 +725,6 @@ namespace PatrolBackup
         {
             if (v == null || !v.Exists()) return;
 
-            v.Speed = 0f;
             Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, v.Handle);
             Function.Call(Hash.SET_VEHICLE_ENGINE_ON, v.Handle, false, true, false);
             v.IsPositionFrozen = true;
@@ -967,7 +981,7 @@ namespace PatrolBackup
 
         void DoRelease()
         {
-            Ped target = cuffedPed != null && cuffedPed.Exists() ? cuffedPed : activePed;
+            Ped target = (cuffedPed != null && cuffedPed.Exists()) ? cuffedPed : activePed;
             if (target != null && target.Exists())
             {
                 Function.Call(Hash.SET_ENABLE_HANDCUFFS, target.Handle, false);
@@ -1003,44 +1017,52 @@ namespace PatrolBackup
 
         void OnTick(object sender, EventArgs e)
         {
-            pool.Process();
-
-            if (IsOnDuty)
+            try
             {
-                EnsureStationBlip(false);
-                if (Function.Call<int>(Hash.GET_PLAYER_WANTED_LEVEL, Game.Player.Handle) > 0)
-                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
-                CheckHornTrafficStop();
-            }
-            else
-            {
-                EnsureStationBlip(true);
-                DrawStationHint();
-            }
+                pool.Process();
 
-            UpdateTrafficStopState();
-            UpdateCuffedAnimState();
-
-            for (int i = units.Count - 1; i >= 0; i--)
-            {
-                Unit u = units[i];
-                if (!Alive(u))
+                if (IsOnDuty)
                 {
-                    Release(u);
-                    units.RemoveAt(i);
-                    continue;
+                    EnsureStationBlip(false);
+                    if (Function.Call<int>(Hash.GET_PLAYER_WANTED_LEVEL, Game.Player.Handle) > 0)
+                        Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
+                    CheckHornTrafficStop();
                 }
-                if (Update(u))
+                else
                 {
-                    Release(u);
-                    units.RemoveAt(i);
+                    EnsureStationBlip(true);
+                    DrawStationHint();
                 }
-            }
 
-            DrawDispatchHud();
-            DrawShiftHud();
-            DrawDocumentCard();
-            DrawSubtitleOverlays();
+                UpdateTrafficStopState();
+                UpdateCuffedAnimState();
+
+                for (int i = units.Count - 1; i >= 0; i--)
+                {
+                    Unit u = units[i];
+                    if (!Alive(u))
+                    {
+                        Release(u);
+                        units.RemoveAt(i);
+                        continue;
+                    }
+                    if (Update(u))
+                    {
+                        Release(u);
+                        units.RemoveAt(i);
+                    }
+                }
+
+                DrawDispatchHud();
+                DrawShiftHud();
+                DrawDocumentCard();
+                DrawSubtitleOverlays();
+            }
+            catch (Exception ex)
+            {
+                // Keep the script alive even if one frame fails.
+                Say("PatrolBackup tick error: " + ex.Message);
+            }
         }
 
         void CheckHornTrafficStop()
@@ -1077,23 +1099,13 @@ namespace PatrolBackup
             }
         }
 
+        // Text only. The station marker was removed because it caused crashes on this port.
         void DrawStationHint()
         {
             Ped player = Game.Player.Character;
             if (player == null || !player.Exists()) return;
 
-            float dist = player.Position.DistanceTo(StationPos);
-            if (dist < 150f)
-            {
-                Function.Call(Hash.DRAW_MARKER, 1,
-                    StationPos.X, StationPos.Y, StationPos.Z - 0.95f,
-                    0f, 0f, 0f, 0f, 0f, 0f,
-                    1.4f, 1.4f, 1.1f,
-                    30, 115, 230, 150,
-                    false, false, 2, false, "", "", false);
-            }
-
-            if (dist <= StationClockInRadius)
+            if (player.Position.DistanceTo(StationPos) <= StationClockInRadius)
             {
                 DrawRect(0.5f, 0.89f, 0.34f, 0.045f, 10, 16, 28, 205);
                 DrawTextCentered("MISSION ROW PD - Tap F10 -> Clock In", 0.5f, 0.878f, 0.32f, 255, 215, 90, 255);
