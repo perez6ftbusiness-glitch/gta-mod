@@ -612,7 +612,8 @@ public class LSPatrolEnhancement : Script
             Notification.PostTicker("~b~[MRPD + Tactical Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
         }
 
-        bool f7Down = Game.IsKeyPressed((GTA.Keys)118) || Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, 166);
+                bool f7Down = Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, 168) || Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 0, 168);
+
         if (f7Down && !f7WasDown) mainMenu.Visible = !mainMenu.Visible;
         f7WasDown = f7Down;
 
