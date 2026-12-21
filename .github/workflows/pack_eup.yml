@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/pack_eup.yml'
 
+permissions:
+  contents: write
+
 jobs:
   pack-eup:
     runs-on: ubuntu-latest
@@ -21,6 +24,7 @@ jobs:
           mkdir -p work/raw
           gh release download v1.0-eup --repo perez6ftbusiness-glitch/gta-mod -p "566105533_EUPLO8.3.zip" -D work
           unzip -q work/566105533_EUPLO8.3.zip -d work/raw
+          rm -f work/raw/assembly.xml work/raw/*/assembly.xml
 
       - name: Clone CodeWalker Core & Pack RPF7
         run: |
@@ -39,10 +43,11 @@ jobs:
               {
                   string srcDir = args[0];
                   string outRpf = args[1];
+                  Console.WriteLine("Packing from: " + srcDir);
                   Directory.CreateDirectory(Path.GetDirectoryName(outRpf)!);
                   var rpf = RpfFile.CreateNew(Path.GetDirectoryName(outRpf)!, Path.GetFileName(outRpf), RpfEncryption.OPEN);
                   AddFolder(rpf, rpf.Root, srcDir);
-                  Console.WriteLine("Packed DLC RPF successfully: " + outRpf);
+                  Console.WriteLine("Packed DLC RPF size: " + new FileInfo(outRpf).Length);
               }
 
               static void AddFolder(RpfFile rpf, RpfDirectoryEntry dir, string localPath)
@@ -60,12 +65,13 @@ jobs:
               }
           }
           EOF
-          CONTENT_DIR=$(find ../work/raw -type d -name "content" | head -n 1)
-          dotnet run --project RpfPacker -- "$CONTENT_DIR" "../out/eup/dlc.rpf"
+          SRC_DIR=$(dirname $(find ../work/raw -name "setup2.xml" | head -n 1))
+          dotnet run --project RpfPacker -- "$SRC_DIR" "../out/eup/dlc.rpf"
 
-      - name: Package Black Port Ready ZIP
+      - name: Package & Upload Direct ZIP to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p out/eup
           cat << 'EOF' > out/eup/dlclist.xml
           <?xml version="1.0" encoding="UTF-8"?>
           <SMandatoryPacksData>
@@ -74,10 +80,6 @@ jobs:
             </Paths>
           </SMandatoryPacksData>
           EOF
-          cd out && zip -r ../eup_blackport.zip eup
-
-      - name: Upload Black Port EUP Package
-        uses: actions/upload-artifact@v4
-        with:
-          name: eup_blackport
-          path: eup_blackport.zip
+          cd out && zip -0 -r ../eup_blackport.zip eup && cd ..
+          ls -lh eup_blackport.zip
+          gh release upload v1.0-eup eup_blackport.zip --repo perez6ftbusiness-glitch/gta-mod --clobber
