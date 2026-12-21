@@ -55,6 +55,10 @@ namespace PatrolBackup
         string savePath;
         int audioWarnLogged = 0;
 
+        // Keep these alive so GC doesn't cut off playback
+        System.Media.SoundPlayer currentSoundPlayer;
+        MemoryStream currentSoundStream;
+
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
 
@@ -696,160 +700,130 @@ namespace PatrolBackup
                 PlayDispatchVoice(voiceClip);
         }
 
-        List<string> GetAudioSearchDirs()
-        {
-            var dirs = new List<string>();
-            var roots = new List<string>();
-
-            string baseDir = AppContext.BaseDirectory;
-            if (!string.IsNullOrEmpty(baseDir)) roots.Add(baseDir);
-            try
-            {
-                string cwd = Environment.CurrentDirectory;
-                if (!string.IsNullOrEmpty(cwd)) roots.Add(cwd);
-            }
-            catch { }
-
-            // Walk up from baseDir up to 5 parents
-            if (!string.IsNullOrEmpty(baseDir))
-            {
-                try
-                {
-                    DirectoryInfo di = new DirectoryInfo(baseDir);
-                    for (int i = 0; i < 5 && di != null; i++)
-                    {
-                        roots.Add(di.FullName);
-                        di = di.Parent;
-                    }
-                }
-                catch { }
-            }
-
-            string[] relative = new[]
-            {
-                Path.Combine("mods", "scripthook", "scripts", "DispatchAudio"),
-                Path.Combine("scripthook", "scripts", "DispatchAudio"),
-                Path.Combine("scripts", "DispatchAudio"),
-                "DispatchAudio",
-                Path.Combine("mods", "scripthook", "scripts"),
-                Path.Combine("scripts"),
-                ""
-            };
-
-            foreach (string root in roots)
-            {
-                if (string.IsNullOrEmpty(root)) continue;
-                foreach (string rel in relative)
-                {
-                    string combined = string.IsNullOrEmpty(rel)
-                        ? root
-                        : Path.Combine(root, rel);
-                    if (!dirs.Contains(combined))
-                        dirs.Add(combined);
-                }
-            }
-            return dirs;
-        }
-
         void PlayDispatchVoice(string clipName)
         {
             try
             {
-                List<string> dirs = GetAudioSearchDirs();
-                string foundWav = null;
+                string baseDir = AppContext.BaseDirectory;
+                string fileName = clipName + ".wav";
 
-                foreach (string dir in dirs)
+                // Direct candidate paths - bypass Directory.Exists/File.Exists completely
+                var candidates = new List<string>
                 {
-                    if (!Directory.Exists(dir)) continue;
-                    string wav = Path.Combine(dir, clipName + ".wav");
-                    if (File.Exists(wav))
-                    {
-                        foundWav = wav;
-                        break;
-                    }
-                }
+                    Path.Combine(baseDir, fileName),
+                    Path.Combine(baseDir, "DispatchAudio", fileName),
+                    Path.Combine(baseDir, "scripts", "DispatchAudio", fileName),
+                    Path.Combine(baseDir, "..", "scripts", "DispatchAudio", fileName),
+                    Path.Combine(baseDir, "..", "..", "scripts", "DispatchAudio", fileName),
+                    Path.Combine(baseDir, "..", "..", "mods", "scripthook", "scripts", "DispatchAudio", fileName),
+                    Path.Combine(baseDir, "..", "..", "..", "scripts", "DispatchAudio", fileName)
+                };
 
-                if (foundWav == null)
-                {
-                    if (audioWarnLogged == 0)
-                    {
-                        audioWarnLogged = 1;
-                        Say("Audio missing: " + clipName + ".wav (base: " + AppContext.BaseDirectory + ")");
-                    }
-                    return;
-                }
+                string foundPath = null;
+                byte[] wavBytes = null;
+                string nonPcmPath = null;
 
-                // Verify real RIFF/WAVE header
-                byte[] hdr = new byte[12];
-                using (FileStream fs = File.OpenRead(foundWav))
+                foreach (string path in candidates)
                 {
-                    if (fs.Read(hdr, 0, 12) < 12)
+                    try
                     {
-                        if (audioWarnLogged == 0)
+                        byte[] data = File.ReadAllBytes(path);
+                        if (data != null && data.Length >= 12)
                         {
-                            audioWarnLogged = 1;
-                            Say(clipName + ".wav is empty/corrupt");
+                            if (data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
+                                && data[8] == 'W' && data[9] == 'A' && data[10] == 'V' && data[11] == 'E')
+                            {
+                                foundPath = path;
+                                wavBytes = data;
+                                break;
+                            }
+                            else
+                            {
+                                nonPcmPath = path;
+                            }
                         }
-                        return;
                     }
+                    catch { }
                 }
 
-                bool isRiffWave = hdr[0] == 'R' && hdr[1] == 'I' && hdr[2] == 'F' && hdr[3] == 'F'
-                    && hdr[8] == 'W' && hdr[9] == 'A' && hdr[10] == 'V' && hdr[11] == 'E';
-
-                if (!isRiffWave)
+                if (wavBytes == null)
                 {
                     if (audioWarnLogged == 0)
                     {
                         audioWarnLogged = 1;
-                        Say(clipName + ".wav is compressed (not PCM WAV) - convert to WAV");
+                        if (nonPcmPath != null)
+                            Say(fileName + " is not PCM WAV");
+                        else
+                            Say("Audio missing: " + fileName + " (base: " + baseDir + ")");
                     }
                     return;
                 }
+
+                // Stop previous voice if any
+                try
+                {
+                    if (currentSoundPlayer != null) currentSoundPlayer.Stop();
+                    if (currentSoundStream != null) currentSoundStream.Dispose();
+                }
+                catch { }
+                currentSoundPlayer = null;
+                currentSoundStream = null;
 
                 bool played = false;
                 string errMsg = null;
 
-                // Try winmm PlaySound first
+                // 1. Try SoundPlayer from MemoryStream
                 try
                 {
-                    played = PlaySound(foundWav, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
-                    if (!played) errMsg = "PlaySound returned false";
+                    currentSoundStream = new MemoryStream(wavBytes);
+                    currentSoundPlayer = new System.Media.SoundPlayer(currentSoundStream);
+                    currentSoundPlayer.Play();
+                    played = true;
                 }
                 catch (Exception ex)
                 {
-                    errMsg = ex.GetType().Name + ": " + ex.Message;
+                    errMsg = "SoundPlayer: " + ex.Message;
                 }
 
-                // Fallback: MCI
+                // 2. Fallback PlaySound
+                if (!played)
+                {
+                    try
+                    {
+                        played = PlaySound(foundPath, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+                        if (!played) errMsg = "PlaySound false";
+                    }
+                    catch (Exception ex)
+                    {
+                        errMsg = "PlaySound: " + ex.Message;
+                    }
+                }
+
+                // 3. Fallback MCI
                 if (!played)
                 {
                     try
                     {
                         mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero);
-                        string openCmd = "open \"" + foundWav + "\" type waveaudio alias patrol_dispatch";
-                        int err = mciSendString(openCmd, null, 0, IntPtr.Zero);
+                        int err = mciSendString("open \"" + foundPath + "\" type waveaudio alias patrol_dispatch", null, 0, IntPtr.Zero);
                         if (err == 0)
                         {
                             err = mciSendString("play patrol_dispatch", null, 0, IntPtr.Zero);
                             if (err == 0) played = true;
-                            else errMsg = "MCI play err " + err;
+                            else errMsg = "MCI play " + err;
                         }
-                        else
-                        {
-                            errMsg = "MCI open err " + err;
-                        }
+                        else errMsg = "MCI open " + err;
                     }
                     catch (Exception ex)
                     {
-                        errMsg = ex.GetType().Name + ": " + ex.Message;
+                        errMsg = "MCI: " + ex.Message;
                     }
                 }
 
                 if (!played && audioWarnLogged == 0)
                 {
                     audioWarnLogged = 1;
-                    Say("Audio blocked on Black Port (" + errMsg + ")");
+                    Say("Audio failed (" + errMsg + ")");
                 }
             }
             catch (Exception ex)
@@ -885,6 +859,8 @@ namespace PatrolBackup
 
         void OnAborted(object sender, EventArgs e)
         {
+            try { if (currentSoundPlayer != null) currentSoundPlayer.Stop(); } catch { }
+            try { if (currentSoundStream != null) currentSoundStream.Dispose(); } catch { }
             try { PlaySound(null, IntPtr.Zero, 0); } catch { }
             try { mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero); } catch { }
 
