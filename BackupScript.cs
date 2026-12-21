@@ -13,6 +13,7 @@ namespace PatrolBackup
     public class BackupScript : Script
     {
         enum UnitState { EnRoute, Arrived, OnScene, Following, Leaving }
+        enum DocCardType { None, License, Registration, Insurance }
 
         class Unit
         {
@@ -30,13 +31,25 @@ namespace PatrolBackup
             public int Slot;
         }
 
-        class LicenseData
+        class SuspectProfile
         {
             public string Name;
             public string Dob;
             public string Exp;
             public string Plate;
+            public string Vin;
+            public string VehicleModel;
+            public string InsuranceCompany;
+            public string PolicyNumber;
             public bool Wanted;
+            public int Archetype; // 0 Coop, 1 Nervous, 2 Aggressive, 3 Wanted
+            // Portrait variation
+            public int SkinR, SkinG, SkinB;
+            public int HairR, HairG, HairB;
+            public int ShirtR, ShirtG, ShirtB;
+            public int HairStyle;
+            public bool Glasses;
+            public bool Beard;
         }
 
         const int MaxUnits = 4;
@@ -49,9 +62,9 @@ namespace PatrolBackup
         const float StationClockInRadius = 22f;
 
         readonly ObjectPool pool = new ObjectPool();
-        readonly NativeMenu menu = new NativeMenu("PATROL", "Duty, Backup & Stops");
+        readonly NativeMenu menu = new NativeMenu("PATROL", "Duty, Stops & Backup");
         readonly List<Unit> units = new List<Unit>();
-        readonly Dictionary<int, LicenseData> licenseCache = new Dictionary<int, LicenseData>();
+        readonly Dictionary<int, SuspectProfile> profileCache = new Dictionary<int, SuspectProfile>();
         readonly Random rng = new Random();
 
         Blip stationBlip;
@@ -78,21 +91,25 @@ namespace PatrolBackup
         int stopStartTime;
         string currentPlate = "28VHJ737";
 
-        // Suspect / ID / Arrest state
+        // Suspect state
         Ped activePed;
-        bool pendingExitForId;
-        Ped pendingSuspect;
-        Vehicle pendingVehicle;
-        int pendingExitStart;
+        Ped cuffedPed;
+        bool suspectOutActionPending; // used only for frisk/cuff exit
+        int suspectOutActionType;     // 1 = frisk, 2 = cuff
+        int suspectActionStart;
+        int cuffAnimAppliedAt;
 
-        // License card overlay
-        bool showLicenseCard;
-        LicenseData shownLicense;
-        int licenseCardUntil;
-        int friskResultUntil;
-        string friskResultText = "";
+        // Overlays
+        DocCardType activeCard = DocCardType.None;
+        SuspectProfile shownProfile;
+        int cardUntil;
 
-        // Horn hold state
+        string questionResponse = "";
+        int questionResponseUntil;
+        string friskBanner = "";
+        int friskBannerUntil;
+
+        // Horn hold
         int hornHoldStart;
         int hornCooldownUntil;
 
@@ -105,14 +122,25 @@ namespace PatrolBackup
             savePath = Path.Combine(baseDir, "PatrolDuty.txt");
 
             LoadDuty();
+            PreloadAnimDicts();
 
             var clockIn = new NativeItem("Clock In (" + Callsign + ")", "Must be at Mission Row PD to clock in.");
             var clockOut = new NativeItem("Clock Out", "End shift and go off duty (civilian).");
             var trafficStop = new NativeItem("Traffic Stop (Nearest Vehicle)", "Also triggered by holding Horn in a car.");
-            var askId = new NativeItem("Ask ID (Suspect)", "Suspect exits vehicle and presents license.");
-            var frisk = new NativeItem("Frisk Subject", "Frisk suspect for weapons/contraband.");
-            var cuff = new NativeItem("Cuff / Arrest Subject", "Detain subject (+XP / Cash).");
+
+            var askLicense = new NativeItem("Ask Driver License", "Suspect stays in car and shows license.");
+            var askReg = new NativeItem("Ask Vehicle Registration", "Suspect stays in car and shows registration.");
+            var askIns = new NativeItem("Ask Proof of Insurance", "Suspect stays in car and shows insurance.");
+
+            var qStop = new NativeItem("Q: Why did I stop you?", "Ask suspect in car.");
+            var qHeading = new NativeItem("Q: Where are you heading?", "Ask suspect in car.");
+            var qWeapons = new NativeItem("Q: Any weapons in car?", "Ask suspect in car.");
+            var qDrink = new NativeItem("Q: Have you been drinking?", "Ask suspect in car.");
+
+            var frisk = new NativeItem("Order Out & Frisk", "Suspect exits and pat-down animation plays.");
+            var cuff = new NativeItem("Order Out & Cuff / Arrest", "Handcuff animation + detained.");
             var release = new NativeItem("Release Subject", "Release suspect and clear scene.");
+
             var code2 = new NativeItem("Request backup - Code 2", "Calm response, no siren.");
             var code3 = new NativeItem("Request backup - Code 3", "Lights & siren response.");
             var follow = new NativeItem("Officers follow me", "Walk behind you in formation.");
@@ -122,10 +150,20 @@ namespace PatrolBackup
             clockIn.Activated += (s, e) => { menu.Visible = false; ClockIn(); };
             clockOut.Activated += (s, e) => { menu.Visible = false; ClockOut(); };
             trafficStop.Activated += (s, e) => { menu.Visible = false; DoTrafficStop(); };
-            askId.Activated += (s, e) => { menu.Visible = false; DoAskId(); };
+
+            askLicense.Activated += (s, e) => { menu.Visible = false; DoAskLicense(); };
+            askReg.Activated += (s, e) => { menu.Visible = false; DoAskRegistration(); };
+            askIns.Activated += (s, e) => { menu.Visible = false; DoAskInsurance(); };
+
+            qStop.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(0); };
+            qHeading.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(1); };
+            qWeapons.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(2); };
+            qDrink.Activated += (s, e) => { menu.Visible = false; DoAskQuestion(3); };
+
             frisk.Activated += (s, e) => { menu.Visible = false; DoFrisk(); };
             cuff.Activated += (s, e) => { menu.Visible = false; DoCuff(); };
             release.Activated += (s, e) => { menu.Visible = false; DoRelease(); };
+
             code2.Activated += (s, e) => { menu.Visible = false; Request(false); };
             code3.Activated += (s, e) => { menu.Visible = false; Request(true); };
             follow.Activated += (s, e) => { menu.Visible = false; SetFollow(true); };
@@ -135,7 +173,13 @@ namespace PatrolBackup
             menu.Add(clockIn);
             menu.Add(clockOut);
             menu.Add(trafficStop);
-            menu.Add(askId);
+            menu.Add(askLicense);
+            menu.Add(askReg);
+            menu.Add(askIns);
+            menu.Add(qStop);
+            menu.Add(qHeading);
+            menu.Add(qWeapons);
+            menu.Add(qDrink);
             menu.Add(frisk);
             menu.Add(cuff);
             menu.Add(release);
@@ -162,6 +206,17 @@ namespace PatrolBackup
                 EnsureStationBlip(true);
                 Say("PatrolBackup loaded - go to Mission Row PD to clock in (F10)");
             }
+        }
+
+        void PreloadAnimDicts()
+        {
+            try
+            {
+                Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arrest_paired");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "mp_arresting");
+                Function.Call(Hash.REQUEST_ANIM_DICT, "random@arrests");
+            }
+            catch { }
         }
 
         // ---------- save/load ----------
@@ -357,7 +412,6 @@ namespace PatrolBackup
         {
             try
             {
-                // INPUT_VEH_HORN = 86
                 if (Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 0, 86)) return true;
                 if (Function.Call<bool>(Hash.IS_CONTROL_PRESSED, 2, 86)) return true;
             }
@@ -612,7 +666,7 @@ namespace PatrolBackup
             }
         }
 
-        // ---------- traffic stop (smooth, no jitter) ----------
+        // ---------- traffic stop ----------
 
         Vehicle FindNearestVehicleAhead()
         {
@@ -624,7 +678,7 @@ namespace PatrolBackup
                 Vector3 refPos = player.Position;
                 Vector3 refFwd = player.IsInVehicle() ? player.CurrentVehicle.ForwardVector : player.ForwardVector;
 
-                Vehicle[] vehs = World.GetNearbyVehicles(refPos, 42f);
+                Vehicle[] vehs = World.GetNearbyVehicles(refPos, 45f);
                 Vehicle best = null;
                 float bestScore = float.MaxValue;
 
@@ -646,10 +700,10 @@ namespace PatrolBackup
 
                     Vector3 toVeh = v.Position - refPos;
                     float dist = toVeh.Length();
-                    if (dist < 2f || dist > 42f) continue;
+                    if (dist < 2f || dist > 45f) continue;
 
                     float dot = Vector3.Dot(Vector3.Normalize(toVeh), refFwd);
-                    if (dot < 0.15f) continue; // prefer cars in front
+                    if (dot < 0.1f) continue;
 
                     float score = dist * (1.6f - dot);
                     if (score < bestScore)
@@ -690,6 +744,7 @@ namespace PatrolBackup
             activeVehicle = v;
             stopVehicle = v;
             activePed = driver;
+            cuffedPed = null;
 
             string plate = v.Mods.LicensePlate;
             if (string.IsNullOrEmpty(plate)) plate = "SA" + rng.Next(10000, 99999);
@@ -700,7 +755,6 @@ namespace PatrolBackup
             driver.BlockPermanentEvents = true;
             Function.Call(Hash.CLEAR_PED_TASKS, driver.Handle);
 
-            // Smooth shoulder pull-over target (stay on asphalt shoulder, avoid curb jitter)
             Vector3 right = v.RightVector;
             Vector3 fwd = v.ForwardVector;
             Vector3 target = v.Position + right * 3.1f + fwd * 8.5f;
@@ -727,7 +781,6 @@ namespace PatrolBackup
         {
             if (v == null || !v.Exists()) return;
 
-            // Kill speed, engine off, freeze so car never rolls or jitters
             Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, v.Handle, 0f);
             v.Speed = 0f;
             Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, v.Handle);
@@ -755,9 +808,9 @@ namespace PatrolBackup
             PushDispatch("Dispatch: " + Callsign + " on location. Plate " + currentPlate + ".", 5000);
         }
 
-        // ---------- suspect exit + ID + frisk + arrest ----------
+        // ---------- suspect profile & docs ----------
 
-        Ped FindNearestPed()
+        Ped FindNearestSuspect()
         {
             try
             {
@@ -765,7 +818,7 @@ namespace PatrolBackup
                 if (player == null || !player.Exists()) return null;
 
                 if (activePed != null && activePed.Exists() && !activePed.IsDead
-                    && activePed.Position.DistanceTo(player.Position) < 18f)
+                    && activePed.Position.DistanceTo(player.Position) < 22f)
                     return activePed;
 
                 if (activeVehicle != null && activeVehicle.Exists())
@@ -802,185 +855,339 @@ namespace PatrolBackup
             catch { return null; }
         }
 
-        LicenseData GetOrCreateLicense(Ped p)
+        SuspectProfile GetOrCreateProfile(Ped p)
         {
             if (p == null || !p.Exists()) return null;
 
-            LicenseData lic;
-            if (licenseCache.TryGetValue(p.Handle, out lic))
+            SuspectProfile prof;
+            if (profileCache.TryGetValue(p.Handle, out prof))
             {
-                lic.Plate = currentPlate;
-                return lic;
+                prof.Plate = currentPlate;
+                return prof;
             }
 
-            string[] first = { "Johnny", "Marcus", "Tina", "Sarah", "David", "Elena", "Trevor", "Aria", "Kevin", "Monica" };
-            string[] last = { "Carter", "Venito", "Miller", "Reyes", "Brooks", "Stone", "Hale", "Vance", "Lopez", "Foster" };
+            string[] first = { "Johnny", "Marcus", "Tina", "Sarah", "David", "Elena", "Trevor", "Aria", "Kevin", "Monica", "Liam", "Chloe" };
+            string[] last = { "Carter", "Venito", "Miller", "Reyes", "Brooks", "Stone", "Hale", "Vance", "Lopez", "Foster", "Kowalski", "Brennan" };
+            string[] cars = { "Declasse Asea", "Karin Dilettante", "Bravado Buffalo", "Cheval Surge", "Vapid Stanier", "Dinka Blista", "Albany Emperor", "Western Bagger" };
+            string[] insurers = { "ALDERNEY MUTUAL", "LIBERTY STATE INS.", "ATLAS AUTO GROUP", "SAN ANDREAS DIRECT" };
 
-            int y1 = 1988 + rng.Next(0, 20);
+            int y1 = 1985 + rng.Next(0, 23);
             int m1 = 1 + rng.Next(0, 12);
             int d1 = 1 + rng.Next(0, 28);
 
-            int y2 = 2026 + rng.Next(0, 4);
+            int y2 = 2026 + rng.Next(0, 5);
             int m2 = 1 + rng.Next(0, 12);
             int d2 = 1 + rng.Next(0, 28);
 
-            lic = new LicenseData
+            int arch = rng.Next(0, 100);
+            int archetype = 0;
+            if (arch < 40) archetype = 0;      // cooperative
+            else if (arch < 70) archetype = 1; // nervous
+            else if (arch < 90) archetype = 2; // aggressive
+            else archetype = 3;                // wanted
+
+            int skinBase = 165 + rng.Next(0, 65);
+            int hairBase = 20 + rng.Next(0, 45);
+
+            prof = new SuspectProfile
             {
                 Name = first[rng.Next(first.Length)] + " " + last[rng.Next(last.Length)],
                 Dob = y1.ToString("0000") + "-" + m1.ToString("00") + "-" + d1.ToString("00"),
                 Exp = y2.ToString("0000") + "-" + m2.ToString("00") + "-" + d2.ToString("00"),
                 Plate = currentPlate,
-                Wanted = rng.Next(0, 100) < 25
+                Vin = "1G1" + rng.Next(10000000, 99999999),
+                VehicleModel = cars[rng.Next(cars.Length)],
+                InsuranceCompany = insurers[rng.Next(insurers.Length)],
+                PolicyNumber = "POL-" + rng.Next(100000, 999999),
+                Wanted = archetype == 3,
+                Archetype = archetype,
+                SkinR = skinBase,
+                SkinG = Math.Max(80, skinBase - 25),
+                SkinB = Math.Max(60, skinBase - 55),
+                HairR = hairBase,
+                HairG = Math.Max(10, hairBase - 5),
+                HairB = Math.Max(5, hairBase - 10),
+                ShirtR = 40 + rng.Next(0, 140),
+                ShirtG = 45 + rng.Next(0, 140),
+                ShirtB = 50 + rng.Next(0, 140),
+                HairStyle = rng.Next(0, 3),
+                Glasses = rng.Next(0, 100) < 35,
+                Beard = rng.Next(0, 100) < 45
             };
 
-            licenseCache[p.Handle] = lic;
-            return lic;
+            profileCache[p.Handle] = prof;
+            return prof;
         }
 
-        void BeginSuspectExit(Ped suspect, bool forIdCheck)
+        void RollDownDriverWindow(Ped suspect)
         {
-            if (suspect == null || !suspect.Exists()) return;
-
-            activePed = suspect;
-            suspect.IsPersistent = true;
-            suspect.BlockPermanentEvents = true;
-
-            if (suspect.IsInVehicle())
+            try
             {
-                Vehicle veh = suspect.CurrentVehicle;
-                if (veh != null && veh.Exists())
+                if (suspect != null && suspect.Exists() && suspect.IsInVehicle())
                 {
-                    veh.IsPositionFrozen = false;
-                    Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, veh.Handle, 0f);
-                    veh.Speed = 0f;
-                    Function.Call(Hash.SET_VEHICLE_DOOR_OPEN, veh.Handle, 0, false, true);
+                    Vehicle v = suspect.CurrentVehicle;
+                    if (v != null && v.Exists())
+                    {
+                        Function.Call(Hash.ROLL_DOWN_WINDOW, v.Handle, 0);
+                    }
                 }
-
-                Function.Call(Hash.CLEAR_PED_TASKS, suspect.Handle);
-                Function.Call(Hash.TASK_LEAVE_VEHICLE, suspect.Handle, veh.Handle, 0);
-
-                pendingExitForId = forIdCheck;
-                pendingSuspect = suspect;
-                pendingVehicle = veh;
-                pendingExitStart = Game.GameTime;
             }
-            else
-            {
-                if (forIdCheck) PositionSuspectForId(suspect);
-            }
+            catch { }
         }
 
-        void PositionSuspectForId(Ped suspect)
-        {
-            if (suspect == null || !suspect.Exists()) return;
+        // ---------- ask license / registration / insurance (stays in car) ----------
 
-            Ped player = Game.Player.Character;
-            Vector3 right = player.RightVector;
-            Vector3 fwd = player.ForwardVector;
-            Vector3 spot = player.Position + fwd * 1.7f + right * 0.55f;
-            World.GetGroundHeight(spot, out float gh);
-            if (gh > 0f) spot.Z = gh;
-
-            Function.Call(Hash.CLEAR_PED_TASKS, suspect.Handle);
-            Function.Call(Hash.TASK_GO_TO_ENTITY, suspect.Handle, player.Handle, -1, 1.7f, 1.5f, 1073741824, 0);
-            Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, suspect.Handle, player.Handle, 2500);
-
-            LicenseData lic = GetOrCreateLicense(suspect);
-            shownLicense = lic;
-            showLicenseCard = true;
-            licenseCardUntil = Game.GameTime + 12000;
-
-            PlayRadioBeeps();
-            PushDispatch("Dispatch: " + Callsign + ", 10-29 ID check: " + lic.Name + " | Plate " + lic.Plate + ".", 4500);
-        }
-
-        void DoAskId()
+        void DoAskLicense()
         {
             if (!IsOnDuty) { Say("Clock in first."); return; }
 
-            Ped p = FindNearestPed();
+            Ped p = FindNearestSuspect();
             if (p == null) { Say("No suspect nearby."); return; }
 
-            BeginSuspectExit(p, true);
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            RollDownDriverWindow(p);
+
+            SuspectProfile prof = GetOrCreateProfile(p);
+            shownProfile = prof;
+            activeCard = DocCardType.License;
+            cardUntil = Game.GameTime + 14000;
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: " + Callsign + ", 10-29 Driver License: " + prof.Name + " | Plate " + prof.Plate + ".", 4500);
+        }
+
+        void DoAskRegistration()
+        {
+            if (!IsOnDuty) { Say("Clock in first."); return; }
+
+            Ped p = FindNearestSuspect();
+            if (p == null) { Say("No suspect nearby."); return; }
+
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            RollDownDriverWindow(p);
+
+            SuspectProfile prof = GetOrCreateProfile(p);
+            shownProfile = prof;
+            activeCard = DocCardType.Registration;
+            cardUntil = Game.GameTime + 14000;
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: " + Callsign + ", checking vehicle registration for plate " + prof.Plate + ".", 4500);
+        }
+
+        void DoAskInsurance()
+        {
+            if (!IsOnDuty) { Say("Clock in first."); return; }
+
+            Ped p = FindNearestSuspect();
+            if (p == null) { Say("No suspect nearby."); return; }
+
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            RollDownDriverWindow(p);
+
+            SuspectProfile prof = GetOrCreateProfile(p);
+            shownProfile = prof;
+            activeCard = DocCardType.Insurance;
+            cardUntil = Game.GameTime + 14000;
+
+            PlayRadioBeeps();
+            PushDispatch("Dispatch: " + Callsign + ", checking proof of insurance for plate " + prof.Plate + ".", 4500);
+        }
+
+        // ---------- ask suspect questions (stays in car, unique answers) ----------
+
+        void DoAskQuestion(int qIndex)
+        {
+            if (!IsOnDuty) { Say("Clock in first."); return; }
+
+            Ped p = FindNearestSuspect();
+            if (p == null) { Say("No suspect nearby."); return; }
+
+            activePed = p;
+            p.IsPersistent = true;
+            p.BlockPermanentEvents = true;
+            RollDownDriverWindow(p);
+
+            SuspectProfile prof = GetOrCreateProfile(p);
+            string reply = GetSuspectReply(prof, qIndex);
+
+            questionResponse = prof.Name + ": \"" + reply + "\"";
+            questionResponseUntil = Game.GameTime + 6500;
+
+            PlayRadioBeeps();
+            PushDispatch("Callsign " + Callsign + " questioning " + prof.Name + ".", 3000);
+        }
+
+        string GetSuspectReply(SuspectProfile prof, int qIndex)
+        {
+            if (prof.Archetype == 0) // Cooperative
+            {
+                switch (qIndex)
+                {
+                    case 0: return "Sorry officer, I think my taillight is out.";
+                    case 1: return "Just heading home from work, sir.";
+                    case 2: return "No sir, nothing in the car at all.";
+                    default: return "No sir, I haven't had a drop tonight.";
+                }
+            }
+            else if (prof.Archetype == 1) // Nervous
+            {
+                switch (qIndex)
+                {
+                    case 0: return "I... I don't know, did I roll a stop sign?";
+                    case 1: return "Uh, just driving around... I'm lost.";
+                    case 2: return "N-no, why? Why are you asking?";
+                    default: return "Maybe one beer earlier, that's all.";
+                }
+            }
+            else if (prof.Archetype == 2) // Aggressive / Defensive
+            {
+                switch (qIndex)
+                {
+                    case 0: return "You tell me! This is profiling!";
+                    case 1: return "None of your business where I'm going.";
+                    case 2: return "I don't gotta answer that without a lawyer.";
+                    default: return "I had a drink, so what? That legal now?";
+                }
+            }
+            else // Wanted / Hostile
+            {
+                switch (qIndex)
+                {
+                    case 0: return "You'll never prove anything.";
+                    case 1: return "Somewhere far away from you.";
+                    case 2: return "Got something in the glovebox, wanna look?";
+                    default: return "I ain't saying nothing else.";
+                }
+            }
+        }
+
+        // ---------- order out + frisk / cuff animations ----------
+
+        void ForceSuspectOut(Ped p)
+        {
+            if (p == null || !p.Exists()) return;
+
+            if (p.IsInVehicle())
+            {
+                Vehicle veh = p.CurrentVehicle;
+                if (veh != null && veh.Exists())
+                {
+                    veh.IsPositionFrozen = true;
+                    Vector3 exitPos = veh.Position + veh.RightVector * 1.85f - veh.ForwardVector * 0.4f;
+                    World.GetGroundHeight(exitPos, out float gh);
+                    if (gh > 0f) exitPos.Z = gh;
+
+                    Function.Call(Hash.SET_VEHICLE_DOOR_OPEN, veh.Handle, 0, false, true);
+                    Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+                    Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, 0, -2);
+                    p.Position = exitPos;
+                }
+            }
+
+            // Stand suspect in front of player
+            Ped player = Game.Player.Character;
+            if (player != null && player.Exists())
+            {
+                Vector3 spot = player.Position + player.ForwardVector * 1.35f;
+                World.GetGroundHeight(spot, out float gh);
+                if (gh > 0f) spot.Z = gh;
+                p.Position = spot;
+            }
         }
 
         void DoFrisk()
         {
             if (!IsOnDuty) { Say("Clock in first."); return; }
 
-            Ped p = FindNearestPed();
+            Ped p = FindNearestSuspect();
             if (p == null) { Say("No suspect nearby."); return; }
 
             activePed = p;
             p.IsPersistent = true;
             p.BlockPermanentEvents = true;
 
-            if (p.IsInVehicle())
+            if (cuffedPed == p)
             {
-                BeginSuspectExit(p, false);
-                // Force immediate exit next to car so frisk works right away
-                Vehicle veh = p.CurrentVehicle;
-                if (veh != null && veh.Exists())
-                {
-                    Vector3 exitPos = veh.Position + veh.RightVector * 1.8f - veh.ForwardVector * 0.4f;
-                    World.GetGroundHeight(exitPos, out float gh);
-                    if (gh > 0f) exitPos.Z = gh;
-                    Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, 0, -2);
-                    p.Position = exitPos;
-                    veh.IsPositionFrozen = true;
-                }
+                Say("Suspect is already cuffed.");
+                return;
             }
 
-            Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
-            Function.Call(Hash.TASK_HANDS_UP, p.Handle, 15000, 0, true);
+            ForceSuspectOut(p);
 
-            LicenseData lic = GetOrCreateLicense(p);
-            if (lic.Wanted)
+            Ped player = Game.Player.Character;
+            SuspectProfile prof = GetOrCreateProfile(p);
+
+            // Face each other
+            p.Heading = player.Heading + 180f;
+
+            Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+            Function.Call(Hash.CLEAR_PED_TASKS, player.Handle);
+            Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, false);
+
+            // Pat-down / frisk paired animations
+            Function.Call(Hash.TASK_PLAY_ANIM, p.Handle,
+                "mp_arrest_paired", "criminal_persp_handcuff_front_0",
+                8.0f, -8.0f, 2800, 0, 0.0f, false, false, false);
+            Function.Call(Hash.TASK_PLAY_ANIM, player.Handle,
+                "mp_arrest_paired", "cop_persp_handcuff_front_0",
+                8.0f, -8.0f, 2800, 0, 0.0f, false, false, false);
+
+            if (prof.Wanted)
             {
-                friskResultText = "FRISK COMPLETE: FOUND KNIFE / CONTRABAND";
-                friskResultUntil = Game.GameTime + 5500;
+                friskBanner = "FRISK COMPLETE: FOUND CONTRABAND / WEAPON";
+                friskBannerUntil = Game.GameTime + 5500;
                 p.Weapons.Give(WeaponHash.Knife, 1, true, true);
             }
             else
             {
-                friskResultText = "FRISK COMPLETE: No weapons found.";
-                friskResultUntil = Game.GameTime + 5500;
+                friskBanner = "FRISK COMPLETE: No weapons found.";
+                friskBannerUntil = Game.GameTime + 5500;
             }
 
             PlayRadioBeeps();
-            PushDispatch("Dispatch: " + Callsign + " frisking subject.", 3500);
+            PushDispatch("Dispatch: " + Callsign + " frisking " + prof.Name + " outside the vehicle.", 4000);
         }
 
         void DoCuff()
         {
             if (!IsOnDuty) { Say("Clock in first."); return; }
 
-            Ped p = FindNearestPed();
+            Ped p = FindNearestSuspect();
             if (p == null) { Say("No suspect nearby."); return; }
 
             activePed = p;
             p.IsPersistent = true;
             p.BlockPermanentEvents = true;
 
-            // Ensure suspect is on foot first
-            if (p.IsInVehicle())
-            {
-                Vehicle veh = p.CurrentVehicle;
-                if (veh != null && veh.Exists())
-                {
-                    Vector3 exitPos = veh.Position + veh.RightVector * 1.8f - veh.ForwardVector * 0.4f;
-                    World.GetGroundHeight(exitPos, out float gh);
-                    if (gh > 0f) exitPos.Z = gh;
-                    Function.Call(Hash.SET_PED_INTO_VEHICLE, p.Handle, 0, -2);
-                    p.Position = exitPos;
-                    veh.IsPositionFrozen = true;
-                }
-            }
+            ForceSuspectOut(p);
 
             Ped player = Game.Player.Character;
+            SuspectProfile prof = GetOrCreateProfile(p);
+
+            // Face suspect away (back to officer) for rear handcuffing
+            p.Heading = player.Heading;
+
             Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+            Function.Call(Hash.CLEAR_PED_TASKS, player.Handle);
             Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, true);
-            Function.Call(Hash.TASK_ARREST_PED, player.Handle, p.Handle);
+
+            // Back handcuff paired animations
+            Function.Call(Hash.TASK_PLAY_ANIM, p.Handle,
+                "mp_arrest_paired", "criminal_persp_handcuff_back_0",
+                8.0f, -8.0f, 2800, 0, 0.0f, false, false, false);
+            Function.Call(Hash.TASK_PLAY_ANIM, player.Handle,
+                "mp_arrest_paired", "cop_persp_handcuff_back_0",
+                8.0f, -8.0f, 2800, 0, 0.0f, false, false, false);
+
+            cuffedPed = p;
+            cuffAnimAppliedAt = Game.GameTime;
 
             Xp += 40;
             Cash += 350;
@@ -988,18 +1195,21 @@ namespace PatrolBackup
             SaveDuty();
 
             PlayRadioBeeps();
-            PushDispatch("Dispatch: Subject cuffed / detained. +40 XP, +$350.", 4500);
+            PushDispatch("Dispatch: " + Callsign + " arresting " + prof.Name + ". Subject cuffed. +40 XP, +$350.", 4500);
         }
 
         void DoRelease()
         {
-            if (activePed != null && activePed.Exists())
+            Ped target = activePed;
+            if (cuffedPed != null && cuffedPed.Exists()) target = cuffedPed;
+
+            if (target != null && target.Exists())
             {
-                Function.Call(Hash.SET_ENABLE_HANDCUFFS, activePed.Handle, false);
-                Function.Call(Hash.CLEAR_PED_TASKS, activePed.Handle);
-                activePed.BlockPermanentEvents = false;
-                Function.Call(Hash.SET_PED_KEEP_TASK, activePed.Handle, false);
-                activePed.MarkAsNoLongerNeeded();
+                Function.Call(Hash.SET_ENABLE_HANDCUFFS, target.Handle, false);
+                Function.Call(Hash.CLEAR_PED_TASKS, target.Handle);
+                target.BlockPermanentEvents = false;
+                Function.Call(Hash.SET_PED_KEEP_TASK, target.Handle, false);
+                target.MarkAsNoLongerNeeded();
             }
 
             if (activeVehicle != null && activeVehicle.Exists())
@@ -1009,6 +1219,7 @@ namespace PatrolBackup
                 activeVehicle.MarkAsNoLongerNeeded();
             }
 
+            cuffedPed = null;
             ClearSceneState();
             Say("Subject released.");
         }
@@ -1016,15 +1227,14 @@ namespace PatrolBackup
         void ClearSceneState()
         {
             activePed = null;
+            cuffedPed = null;
             activeVehicle = null;
             stopVehicle = null;
             stopInProgress = false;
             stopCompleted = false;
-            pendingExitForId = false;
-            pendingSuspect = null;
-            pendingVehicle = null;
-            showLicenseCard = false;
-            friskResultUntil = 0;
+            activeCard = DocCardType.None;
+            questionResponseUntil = 0;
+            friskBannerUntil = 0;
         }
 
         // ---------- tick ----------
@@ -1039,7 +1249,7 @@ namespace PatrolBackup
                 if (Function.Call<int>(Hash.GET_PLAYER_WANTED_LEVEL, Game.Player.Handle) > 0)
                     Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
 
-                // Hold horn while in a vehicle to trigger traffic stop
+                // Hold horn to trigger traffic stop
                 Ped player = Game.Player.Character;
                 if (player != null && player.Exists() && player.IsInVehicle() && !stopInProgress)
                 {
@@ -1069,7 +1279,7 @@ namespace PatrolBackup
             }
 
             UpdateTrafficStopState();
-            UpdatePendingExitState();
+            UpdateCuffedAnimState();
 
             for (int i = units.Count - 1; i >= 0; i--)
             {
@@ -1090,7 +1300,8 @@ namespace PatrolBackup
 
             DrawDispatchHud();
             DrawShiftHud();
-            DrawInteractionOverlays();
+            DrawDocumentCard();
+            DrawSubtitleOverlays();
         }
 
         void UpdateTrafficStopState()
@@ -1108,29 +1319,21 @@ namespace PatrolBackup
             }
         }
 
-        void UpdatePendingExitState()
+        void UpdateCuffedAnimState()
         {
-            if (!pendingExitForId || pendingSuspect == null || !pendingSuspect.Exists())
+            if (cuffedPed == null || !cuffedPed.Exists() || cuffedPed.IsDead)
                 return;
 
-            bool exited = !pendingSuspect.IsInVehicle();
-            int elapsed = Game.GameTime - pendingExitStart;
-
-            if (exited || elapsed > 1400)
+            // Once paired cuff animation finishes, loop hands-behind-back idle
+            if (Game.GameTime - cuffAnimAppliedAt > 2900 && !cuffedPed.IsInVehicle())
             {
-                if (!exited && pendingVehicle != null && pendingVehicle.Exists())
+                int animTime = Function.Call<int>(Hash.GET_ENTITY_ANIM_CURRENT_TIME, cuffedPed.Handle, "mp_arresting", "idle");
+                if (animTime < 0) // not playing idle yet
                 {
-                    Vector3 exitPos = pendingVehicle.Position + pendingVehicle.RightVector * 1.8f - pendingVehicle.ForwardVector * 0.4f;
-                    World.GetGroundHeight(exitPos, out float gh);
-                    if (gh > 0f) exitPos.Z = gh;
-
-                    Function.Call(Hash.SET_PED_INTO_VEHICLE, pendingSuspect.Handle, 0, -2);
-                    pendingSuspect.Position = exitPos;
-                    pendingVehicle.IsPositionFrozen = true;
+                    Function.Call(Hash.TASK_PLAY_ANIM, cuffedPed.Handle,
+                        "mp_arresting", "idle",
+                        8.0f, -8.0f, -1, 1, 0.0f, false, false, false);
                 }
-
-                pendingExitForId = false;
-                PositionSuspectForId(pendingSuspect);
             }
         }
 
@@ -1259,7 +1462,7 @@ namespace PatrolBackup
             return false;
         }
 
-        // ---------- HUD drawing (fixed wrap!) ----------
+        // ---------- HUD drawing ----------
 
         void PushDispatch(string msg, int durationMs)
         {
@@ -1313,7 +1516,6 @@ namespace PatrolBackup
                 DrawTextCentered("911", cx, topY + 0.0135f, 0.40f, 255, 255, 255, 255);
                 DrawTextCentered("DISPATCH", cx, topY + 0.034f, 0.17f, 215, 225, 240, 240);
 
-                // Header
                 float textX = x + 0.065f;
                 DrawTextWrapped("DISPATCH", textX, y + 0.010f, 0.35f, 0.14f, 255, 255, 255, 255);
                 DrawTextWrapped("BLUELINE CAD  •  Officer Status", textX, y + 0.032f, 0.23f, 0.15f, 165, 190, 225, 235);
@@ -1352,15 +1554,12 @@ namespace PatrolBackup
             catch { }
         }
 
-        // ---------- Top-Right Career / Shift HUD ----------
-
         void DrawShiftHud()
         {
             if (!IsOnDuty) return;
 
             try
             {
-                // Positioned lower than top-right FPS counter
                 float rx = 0.845f;
                 float ry = 0.055f;
                 float rw = 0.142f;
@@ -1375,11 +1574,9 @@ namespace PatrolBackup
                 DrawTextWrapped("★ " + Rank, rx + 0.012f, ry + 0.034f, 0.28f, 0.08f, 110, 190, 255, 255);
                 DrawTextWrapped(DateTime.Now.ToString("HH:mm"), rx + 0.012f, ry + 0.058f, 0.26f, 0.08f, 220, 230, 240, 245);
 
-                // ON DUTY green pill
                 DrawRect(rx + rw - 0.030f, ry + 0.084f, 0.056f, 0.022f, 25, 145, 85, 235);
                 DrawTextCentered("ON DUTY", rx + rw - 0.030f, ry + 0.074f, 0.20f, 255, 255, 255, 255);
 
-                // Shift objective box
                 float ox = 0.650f;
                 float oy = 0.055f;
                 float ow = 0.185f;
@@ -1396,53 +1593,209 @@ namespace PatrolBackup
             catch { }
         }
 
-        // ---------- Driver License Card + Frisk banner ----------
+        // ---------- ALDERNEY License / Registration / Insurance cards ----------
 
-        void DrawInteractionOverlays()
+        void DrawDocumentCard()
+        {
+            if (activeCard == DocCardType.None || shownProfile == null || Game.GameTime >= cardUntil)
+                return;
+
+            try
+            {
+                float w = 0.285f;
+                float h = 0.148f;
+                float x = 0.018f;
+                float y = 0.375f;
+
+                // Card drop shadow + body
+                DrawRect(x + w / 2f + 0.004f, y + h / 2f + 0.004f, w, h, 0, 0, 0, 130);
+                DrawRect(x + w / 2f, y + h / 2f, w, h, 244, 246, 248, 252);
+                DrawRect(x + w / 2f, y + 0.003f, w, 0.006f, 170, 185, 200, 255);
+
+                if (activeCard == DocCardType.License)
+                {
+                    // Header: ALDERNEY  |  DRIVER LICENSE (matches reference screenshot)
+                    DrawTextWrapped("ALDERNEY", x + 0.010f, y + 0.008f, 0.34f, 0.12f, 20, 32, 58, 255);
+                    DrawTextWrapped("DRIVER LICENSE", x + 0.125f, y + 0.012f, 0.20f, 0.14f, 55, 70, 95, 255);
+                    DrawRect(x + w / 2f, y + 0.031f, w - 0.010f, 0.002f, 35, 75, 145, 220);
+
+                    // High-detail 3D-style portrait box
+                    DrawPortraitBox(x + 0.010f, y + 0.038f, 0.072f, 0.094f, shownProfile);
+
+                    // Fields
+                    float fx = x + 0.090f;
+                    DrawTextWrapped("NAME", fx, y + 0.036f, 0.17f, 0.08f, 100, 115, 135, 255);
+                    DrawTextWrapped(shownProfile.Name, fx, y + 0.048f, 0.25f, 0.18f, 15, 25, 45, 255);
+
+                    DrawTextWrapped("DOB", fx, y + 0.066f, 0.17f, 0.08f, 100, 115, 135, 255);
+                    DrawTextWrapped(shownProfile.Dob, fx, y + 0.078f, 0.23f, 0.18f, 15, 25, 45, 255);
+
+                    DrawTextWrapped("EXP", fx + 0.095f, y + 0.066f, 0.17f, 0.08f, 100, 115, 135, 255);
+                    DrawTextWrapped(shownProfile.Exp, fx + 0.095f, y + 0.078f, 0.23f, 0.18f, 15, 25, 45, 255);
+
+                    // Signature line + hologram strip + barcode
+                    DrawRect(x + w / 2f, y + 0.124f, w - 0.020f, 0.0015f, 120, 130, 140, 200);
+                    // Fake signature squiggle segments
+                    DrawRect(x + 0.030f, y + 0.118f, 0.018f, 0.002f, 25, 35, 55, 220);
+                    DrawRect(x + 0.046f, y + 0.120f, 0.014f, 0.002f, 25, 35, 55, 220);
+                    DrawRect(x + 0.058f, y + 0.117f, 0.012f, 0.002f, 25, 35, 55, 220);
+
+                    // Status / flag bar
+                    if (shownProfile.Wanted)
+                    {
+                        DrawRect(x + w - 0.052f, y + 0.114f, 0.092f, 0.018f, 185, 30, 35, 235);
+                        DrawTextCentered("SUSPENDED / WANTED", x + w - 0.006f, y + 0.110f, 0.18f, 255, 255, 255, 255);
+                    }
+                    else
+                    {
+                        DrawRect(x + w - 0.052f, y + 0.114f, 0.092f, 0.018f, 25, 130, 65, 225);
+                        DrawTextCentered("VALID LICENSE", x + w - 0.006f, y + 0.110f, 0.18f, 255, 255, 255, 255);
+                    }
+
+                    // Bottom microprint/barcode
+                    for (int i = 0; i < 18; i++)
+                    {
+                        int bh = 8 + (i * 7 + shownProfile.Vin.Length) % 12;
+                        DrawRect(x + 0.014f + i * 0.006f, y + 0.136f, 0.002f, 0.008f, 30, 35, 45, 220);
+                    }
+                }
+                else if (activeCard == DocCardType.Registration)
+                {
+                    DrawRect(x + w / 2f, y + 0.018f, w, 0.032f, 28, 72, 140, 250);
+                    DrawTextWrapped("ALDERNEY  DMV", x + 0.010f, y + 0.006f, 0.28f, 0.12f, 255, 255, 255, 255);
+                    DrawTextWrapped("VEHICLE REGISTRATION", x + 0.115f, y + 0.010f, 0.20f, 0.14f, 210, 230, 255, 250);
+
+                    DrawTextWrapped("PLATE:  " + shownProfile.Plate, x + 0.014f, y + 0.044f, 0.27f, 0.24f, 15, 25, 45, 255);
+                    DrawTextWrapped("VEHICLE:  " + shownProfile.VehicleModel, x + 0.014f, y + 0.064f, 0.23f, 0.24f, 20, 30, 50, 255);
+                    DrawTextWrapped("REGISTERED OWNER:  " + shownProfile.Name, x + 0.014f, y + 0.084f, 0.23f, 0.24f, 20, 30, 50, 255);
+                    DrawTextWrapped("VIN:  " + shownProfile.Vin, x + 0.014f, y + 0.104f, 0.22f, 0.24f, 20, 30, 50, 255);
+                    DrawTextWrapped("STATUS:  VALID REGISTRATION", x + 0.014f, y + 0.124f, 0.22f, 0.24f, 25, 125, 60, 255);
+                }
+                else if (activeCard == DocCardType.Insurance)
+                {
+                    DrawRect(x + w / 2f, y + 0.018f, w, 0.032f, 32, 110, 65, 250);
+                    DrawTextWrapped("ALDERNEY INSURANCE", x + 0.010f, y + 0.006f, 0.26f, 0.15f, 255, 255, 255, 255);
+                    DrawTextWrapped("PROOF OF INSURANCE", x + 0.130f, y + 0.010f, 0.19f, 0.12f, 220, 250, 230, 250);
+
+                    DrawTextWrapped("CARRIER:  " + shownProfile.InsuranceCompany, x + 0.014f, y + 0.044f, 0.24f, 0.25f, 15, 25, 45, 255);
+                    DrawTextWrapped("POLICY #:  " + shownProfile.PolicyNumber, x + 0.014f, y + 0.066f, 0.24f, 0.25f, 15, 25, 45, 255);
+                    DrawTextWrapped("INSURED:  " + shownProfile.Name, x + 0.014f, y + 0.088f, 0.24f, 0.25f, 15, 25, 45, 255);
+                    DrawTextWrapped("PLATE:  " + shownProfile.Plate, x + 0.014f, y + 0.110f, 0.24f, 0.25f, 15, 25, 45, 255);
+                    DrawTextWrapped("COVERAGE:  ACTIVE / LIABILITY", x + 0.014f, y + 0.130f, 0.21f, 0.25f, 25, 125, 60, 255);
+                }
+            }
+            catch { }
+        }
+
+        // Composite 3D-ish mugshot portrait
+        void DrawPortraitBox(float px, float py, float pw, float ph, SuspectProfile prof)
+        {
+            // Background gradient (studio blue-gray)
+            DrawRect(px + pw / 2f, py + ph / 2f, pw, ph, 75, 92, 115, 255);
+            DrawRect(px + pw / 2f, py + ph * 0.25f, pw, ph * 0.5f, 115, 135, 160, 160);
+            DrawRect(px + pw / 2f, py + ph * 0.80f, pw, ph * 0.35f, 40, 52, 70, 220);
+
+            // Suit shoulders
+            DrawRect(px + pw / 2f, py + ph * 0.89f, pw * 0.86f, ph * 0.26f, prof.ShirtR, prof.ShirtG, prof.ShirtB, 255);
+            DrawRect(px + pw * 0.36f, py + ph * 0.88f, pw * 0.26f, ph * 0.22f, 25, 32, 45, 240);
+            DrawRect(px + pw * 0.64f, py + ph * 0.88f, pw * 0.26f, ph * 0.22f, 25, 32, 45, 240);
+            // White shirt collar + tie
+            DrawRect(px + pw / 2f, py + ph * 0.82f, pw * 0.26f, ph * 0.18f, 230, 235, 240, 255);
+            DrawRect(px + pw / 2f, py + ph * 0.90f, pw * 0.09f, ph * 0.14f, 145, 30, 35, 255);
+
+            // Neck with shadow
+            DrawRect(px + pw / 2f, py + ph * 0.71f, pw * 0.30f, ph * 0.16f, Math.Max(40, prof.SkinR - 35), Math.Max(30, prof.SkinG - 35), Math.Max(20, prof.SkinB - 30), 255);
+
+            // Ears
+            DrawRect(px + pw * 0.27f, py + ph * 0.49f, pw * 0.10f, ph * 0.15f, Math.Max(40, prof.SkinR - 20), Math.Max(30, prof.SkinG - 20), Math.Max(20, prof.SkinB - 15), 255);
+            DrawRect(px + pw * 0.73f, py + ph * 0.49f, pw * 0.10f, ph * 0.15f, Math.Max(40, prof.SkinR - 20), Math.Max(30, prof.SkinG - 20), Math.Max(20, prof.SkinB - 15), 255);
+
+            // Face base + 3D side shadow + cheek highlight
+            DrawRect(px + pw / 2f, py + ph * 0.49f, pw * 0.42f, ph * 0.42f, prof.SkinR, prof.SkinG, prof.SkinB, 255);
+            DrawRect(px + pw * 0.62f, py + ph * 0.50f, pw * 0.16f, ph * 0.40f, Math.Max(30, prof.SkinR - 30), Math.Max(20, prof.SkinG - 28), Math.Max(15, prof.SkinB - 25), 210);
+            DrawRect(px + pw * 0.43f, py + ph * 0.47f, pw * 0.14f, ph * 0.18f, Math.Min(250, prof.SkinR + 18), Math.Min(240, prof.SkinG + 16), Math.Min(230, prof.SkinB + 14), 90);
+
+            // Jaw / chin contour
+            DrawRect(px + pw / 2f, py + ph * 0.66f, pw * 0.30f, ph * 0.08f, Math.Max(35, prof.SkinR - 18), Math.Max(25, prof.SkinG - 18), Math.Max(15, prof.SkinB - 15), 255);
+
+            // Hair
+            if (prof.HairStyle == 0)
+            {
+                DrawRect(px + pw / 2f, py + ph * 0.27f, pw * 0.46f, ph * 0.13f, prof.HairR, prof.HairG, prof.HairB, 255);
+                DrawRect(px + pw * 0.30f, py + ph * 0.36f, pw * 0.10f, ph * 0.16f, prof.HairR, prof.HairG, prof.HairB, 255);
+                DrawRect(px + pw * 0.70f, py + ph * 0.36f, pw * 0.10f, ph * 0.16f, prof.HairR, prof.HairG, prof.HairB, 255);
+            }
+            else if (prof.HairStyle == 1)
+            {
+                // Buzz cut / short
+                DrawRect(px + pw / 2f, py + ph * 0.28f, pw * 0.44f, ph * 0.09f, prof.HairR, prof.HairG, prof.HairB, 255);
+            }
+            else
+            {
+                // Slightly fuller top
+                DrawRect(px + pw / 2f, py + ph * 0.25f, pw * 0.48f, ph * 0.14f, prof.HairR, prof.HairG, prof.HairB, 255);
+                DrawRect(px + pw * 0.34f, py + ph * 0.26f, pw * 0.20f, ph * 0.08f, prof.HairR, prof.HairG, prof.HairB, 255);
+                DrawRect(px + pw * 0.66f, py + ph * 0.26f, pw * 0.20f, ph * 0.08f, prof.HairR, prof.HairG, prof.HairB, 255);
+            }
+
+            // Eyebrows
+            DrawRect(px + pw * 0.41f, py + ph * 0.44f, pw * 0.11f, ph * 0.025f, prof.HairR, prof.HairG, prof.HairB, 255);
+            DrawRect(px + pw * 0.59f, py + ph * 0.44f, pw * 0.11f, ph * 0.025f, prof.HairR, prof.HairG, prof.HairB, 255);
+
+            // Eyes (white + iris)
+            DrawRect(px + pw * 0.41f, py + ph * 0.47f, pw * 0.09f, ph * 0.04f, 235, 238, 242, 255);
+            DrawRect(px + pw * 0.59f, py + ph * 0.47f, pw * 0.09f, ph * 0.04f, 235, 238, 242, 255);
+            DrawRect(px + pw * 0.415f, py + ph * 0.47f, pw * 0.035f, ph * 0.038f, 35, 45, 55, 255);
+            DrawRect(px + pw * 0.585f, py + ph * 0.47f, pw * 0.035f, ph * 0.038f, 35, 45, 55, 255);
+
+            if (prof.Glasses)
+            {
+                DrawRect(px + pw * 0.41f, py + ph * 0.47f, pw * 0.11f, ph * 0.05f, 20, 25, 32, 235);
+                DrawRect(px + pw * 0.59f, py + ph * 0.47f, pw * 0.11f, ph * 0.05f, 20, 25, 32, 235);
+                DrawRect(px + pw / 2f, py + ph * 0.47f, pw * 0.08f, ph * 0.015f, 20, 25, 32, 235);
+            }
+
+            // Nose bridge shadow + tip highlight
+            DrawRect(px + pw * 0.52f, py + ph * 0.53f, pw * 0.045f, ph * 0.10f, Math.Max(30, prof.SkinR - 30), Math.Max(20, prof.SkinG - 28), Math.Max(15, prof.SkinB - 25), 180);
+            DrawRect(px + pw * 0.50f, py + ph * 0.58f, pw * 0.06f, ph * 0.03f, Math.Min(250, prof.SkinR + 15), Math.Min(240, prof.SkinG + 12), Math.Min(230, prof.SkinB + 10), 110);
+
+            // Mouth
+            DrawRect(px + pw / 2f, py + ph * 0.64f, pw * 0.16f, ph * 0.022f, Math.Max(35, prof.SkinR - 45), Math.Max(20, prof.SkinG - 40), Math.Max(20, prof.SkinB - 35), 230);
+
+            if (prof.Beard)
+            {
+                DrawRect(px + pw / 2f, py + ph * 0.65f, pw * 0.34f, ph * 0.10f, prof.HairR, prof.HairG, prof.HairB, 170);
+            }
+
+            // Photo border frame
+            DrawRect(px + pw / 2f, py, pw + 0.002f, 0.002f, 90, 100, 115, 220);
+            DrawRect(px + pw / 2f, py + ph, pw + 0.002f, 0.002f, 90, 100, 115, 220);
+            DrawRect(px, py + ph / 2f, 0.002f, ph + 0.002f, 90, 100, 115, 220);
+            DrawRect(px + pw, py + ph / 2f, 0.002f, ph + 0.002f, 90, 100, 115, 220);
+        }
+
+        void DrawSubtitleOverlays()
         {
             try
             {
-                if (showLicenseCard && shownLicense != null && Game.GameTime < licenseCardUntil)
+                // Suspect dialogue box above CAD
+                if (!string.IsNullOrEmpty(questionResponse) && Game.GameTime < questionResponseUntil)
                 {
-                    // Placed on left side above CAD box (clear of touch buttons)
-                    float w = 0.275f;
-                    float h = 0.140f;
+                    float w = 0.285f;
+                    float h = 0.040f;
                     float x = 0.018f;
-                    float y = 0.385f;
+                    float y = 0.325f;
 
-                    // Shadow + white card body
-                    DrawRect(x + w / 2f + 0.003f, y + h / 2f + 0.003f, w, h, 0, 0, 0, 120);
-                    DrawRect(x + w / 2f, y + h / 2f, w, h, 240, 244, 248, 250);
-
-                    // Header blue band + red accent
-                    DrawRect(x + w / 2f, y + 0.016f, w, 0.028f, 24, 68, 142, 250);
-                    DrawRect(x + w / 2f, y + 0.032f, w, 0.004f, 195, 35, 40, 240);
-
-                    DrawTextWrapped("SAN ANDREAS", x + 0.010f, y + 0.004f, 0.32f, 0.15f, 255, 255, 255, 255);
-                    DrawTextWrapped("DRIVER LICENSE", x + 0.125f, y + 0.008f, 0.22f, 0.15f, 215, 232, 255, 250);
-
-                    // Photo box with silhouette
-                    DrawRect(x + 0.036f, y + 0.080f, 0.048f, 0.070f, 165, 178, 192, 255);
-                    DrawRect(x + 0.036f, y + 0.066f, 0.020f, 0.020f, 90, 105, 125, 255); // head
-                    DrawRect(x + 0.036f, y + 0.090f, 0.036f, 0.026f, 90, 105, 125, 255); // shoulders
-
-                    // Text fields (dark navy, properly wrapped)
-                    float fx = x + 0.066f;
-                    DrawTextWrapped("NAME: " + shownLicense.Name, fx, y + 0.036f, 0.23f, 0.20f, 15, 25, 40, 255);
-                    DrawTextWrapped("DOB: " + shownLicense.Dob, fx, y + 0.056f, 0.22f, 0.20f, 15, 25, 40, 255);
-                    DrawTextWrapped("EXP: " + shownLicense.Exp, fx, y + 0.076f, 0.22f, 0.20f, 15, 25, 40, 255);
-                    DrawTextWrapped("PLATE: " + shownLicense.Plate, fx, y + 0.096f, 0.22f, 0.20f, 15, 25, 40, 255);
-
-                    if (shownLicense.Wanted)
-                        DrawTextWrapped("FLAG: SUSPENDED / WANTED", fx, y + 0.114f, 0.21f, 0.20f, 195, 30, 35, 255);
-                    else
-                        DrawTextWrapped("STATUS: VALID", fx, y + 0.114f, 0.21f, 0.20f, 25, 125, 60, 255);
+                    DrawRect(x + w / 2f, y + h / 2f, w, h, 14, 20, 32, 220);
+                    DrawRect(x + 0.003f, y + h / 2f, 0.004f, h - 0.006f, 245, 195, 65, 240);
+                    DrawTextWrapped(questionResponse, x + 0.010f, y + 0.006f, 0.23f, 0.26f, 255, 240, 190, 255);
                 }
 
-                if (friskResultUntil > 0 && Game.GameTime < friskResultUntil)
+                // Frisk result banner
+                if (!string.IsNullOrEmpty(friskBanner) && Game.GameTime < friskBannerUntil)
                 {
                     DrawRect(0.5f, 0.82f, 0.36f, 0.040f, 15, 22, 34, 225);
-                    DrawTextCentered(friskResultText, 0.5f, 0.808f, 0.28f, 255, 225, 140, 255);
+                    DrawTextCentered(friskBanner, 0.5f, 0.808f, 0.28f, 255, 225, 140, 255);
                 }
             }
             catch { }
@@ -1481,7 +1834,7 @@ namespace PatrolBackup
             Function.Call(Hash.SET_TEXT_CENTRE, false);
         }
 
-        // ---------- in-game audio (restored working beep) ----------
+        // ---------- in-game audio ----------
 
         void PlayRadioBeeps()
         {
