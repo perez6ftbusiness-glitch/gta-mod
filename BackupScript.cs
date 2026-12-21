@@ -193,7 +193,7 @@ namespace PatrolBackup
                     Function.Call(Hash.SET_PED_AS_COP, player.Handle, true);
                     Function.Call(Hash.SET_CAN_ATTACK_FRIENDLY, player.Handle, false, false);
                     Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, true);
-                    Game.Player.WantedLevel = 0;
+                    Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
                 }
                 else
                 {
@@ -256,22 +256,24 @@ namespace PatrolBackup
             parkSpot = Vector3.Zero;
             parkHeading = 0f;
 
-            Vector3 roadNode = Vector3.Zero;
-            float nodeHeading = 0f;
+            OutputArgument outPos = new OutputArgument();
+            OutputArgument outHeading = new OutputArgument();
 
-            // Query closest road lane node + heading (flags 1 = include driving lanes, 3.0 min width)
             bool ok = Function.Call<bool>(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING,
-                scene.X, scene.Y, scene.Z, out roadNode, out nodeHeading, 1, 3.0f, 0);
+                scene.X, scene.Y, scene.Z,
+                outPos, outHeading,
+                1, 3.0f, 0);
+
+            Vector3 roadNode = outPos.GetResult<Vector3>();
+            float nodeHeading = outHeading.GetResult<float>();
 
             if (!ok || roadNode == Vector3.Zero)
                 return false;
 
             double rad = nodeHeading * Math.PI / 180.0;
-            // Forward along road and right/left perpendicular vectors
             Vector3 forward = new Vector3((float)(-Math.Sin(rad)), (float)(Math.Cos(rad)), 0f);
             Vector3 right = new Vector3((float)(Math.Cos(rad)), (float)(Math.Sin(rad)), 0f);
 
-            // Stagger units along road so cars park in a line, not same spot
             float along = ((slot % 2 == 0) ? 1f : -1f) * (2.5f + (slot / 2) * 7.5f);
             float curbSide = (slot % 2 == 0) ? 3.6f : -3.6f;
 
@@ -280,9 +282,9 @@ namespace PatrolBackup
             if (sidewalk != Vector3.Zero)
                 guess = sidewalk;
 
-            // Pull slightly back toward curb edge so car is parallel on shoulder, not on pavement/lawn
             Vector3 spot = guess - right * (curbSide > 0 ? 0.9f : -0.9f);
-            float ground = World.GetGroundHeight(spot);
+
+            World.GetGroundHeight(spot, out float ground);
             if (ground > 0f) spot.Z = ground;
 
             parkSpot = spot;
@@ -314,7 +316,6 @@ namespace PatrolBackup
                 return;
             }
 
-            // Spawn on a road ~120–180m away
             Vector3 spawn = World.GetNextPositionOnStreet(scene.Around(120f + slot * 25f));
             if (spawn == Vector3.Zero)
             {
@@ -322,7 +323,6 @@ namespace PatrolBackup
                 return;
             }
 
-            // 1.61-safe police vehicles
             Model carModel = new Model(slot % 2 == 0 ? VehicleHash.Police2 : VehicleHash.Police);
             if (!carModel.Request(2500))
             {
@@ -371,7 +371,6 @@ namespace PatrolBackup
                 cop.Handle, (Hash)(uint)Game.GenerateHash("COP"));
             Function.Call(Hash.SET_PED_AS_COP, cop.Handle, true);
 
-            // Calm driving profile
             Function.Call(Hash.SET_DRIVER_ABILITY, cop.Handle, 1.0f);
             Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, cop.Handle, code3 ? 0.25f : 0.0f);
 
@@ -384,8 +383,7 @@ namespace PatrolBackup
             Vector3 post = ComputePostNearParking(parkSpot, slot);
             parkHeading = NormalizeHeading(parkHeading);
 
-            // Drive calmly to curbside spot, then park
-            int driveStyle = 786603; // Normal driving, avoids reckless ramming
+            int driveStyle = 786603;
             float speed = code3 ? 16f : 11f;
 
             Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE,
@@ -421,7 +419,7 @@ namespace PatrolBackup
             Vector3 side = World.GetNextPositionOnSidewalk(post);
             if (side != Vector3.Zero) post = side;
 
-            float ground = World.GetGroundHeight(post);
+            World.GetGroundHeight(post, out float ground);
             if (ground > 0f) post.Z = ground;
             return post;
         }
@@ -505,8 +503,8 @@ namespace PatrolBackup
         {
             pool.Process();
 
-            if (IsOnDuty && Game.Player.WantedLevel > 0)
-                Game.Player.WantedLevel = 0;
+            if (IsOnDuty && Function.Call<int>(Hash.GET_PLAYER_WANTED_LEVEL, Game.Player.Handle) > 0)
+                Function.Call(Hash.SET_PLAYER_WANTED_LEVEL, Game.Player.Handle, 0, false);
 
             for (int i = units.Count - 1; i >= 0; i--)
             {
@@ -547,7 +545,6 @@ namespace PatrolBackup
                     }
                     else if (now - u.StateStart > EnRouteTimeoutMs)
                     {
-                        // Stuck/traffic jam fallback: place officer at scene shoulder rather than ramming
                         Ped player = Game.Player.Character;
                         Vector3 safe = World.GetNextPositionOnSidewalk(player.Position.Around(18f));
                         if (safe != Vector3.Zero)
@@ -642,10 +639,8 @@ namespace PatrolBackup
                 float w = 0.23f;
                 float h = 0.155f;
 
-                // Background panel
                 DrawRect(x + w / 2f, y + h / 2f, w, h, 10, 14, 22, 185);
 
-                // Badge circle approximation: red/blue 911 CAD logo block
                 DrawRect(x + 0.024f, y + 0.032f, 0.034f, 0.034f, 200, 25, 25, 235);
                 DrawRect(x + 0.024f, y + 0.032f, 0.026f, 0.026f, 25, 70, 160, 245);
                 DrawText("911", x + 0.0125f, y + 0.023f, 0.30f, 255, 255, 255, 255);
@@ -694,7 +689,6 @@ namespace PatrolBackup
         {
             try
             {
-                // Non-frontend sound + fallback UI/radio beeps
                 Function.Call(Hash.PLAY_SOUND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", 1, 0, 1.0f);
                 Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Green", "DLC_HEIST_HACKING_SNAKE_SOUNDS", true);
                 Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "TIMER_STOP", "HUD_MINI_GAME_SOUNDSET", true);
