@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -53,6 +54,10 @@ namespace PatrolBackup
 
         string savePath;
         int hudBeepFailLogged = 0;
+
+        // Built-in Windows MCI audio without external DLLs
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        static extern int mciSendString(string command, System.Text.StringBuilder returnString, int returnLength, IntPtr hwndCallback);
 
         public BackupScript()
         {
@@ -142,7 +147,7 @@ namespace PatrolBackup
             if (IsOnDuty)
             {
                 OfficerStatus = "In Service";
-                PlayRadioAudio();
+                PlayRadioAudio(null);
                 PushDispatch("Dispatch: " + Callsign + ", you are already 10-8.", 3500);
                 return;
             }
@@ -155,7 +160,7 @@ namespace PatrolBackup
             ApplyCopStatus(true);
             GiveDutyGear();
 
-            PlayRadioAudio();
+            PlayRadioAudio("clock_in");
             PushDispatch("Dispatch: " + Callsign + ", show me 10-41. You are now In Service.", 4500);
         }
 
@@ -163,7 +168,7 @@ namespace PatrolBackup
         {
             if (!IsOnDuty)
             {
-                PlayRadioAudio();
+                PlayRadioAudio(null);
                 PushDispatch("Dispatch: " + Callsign + ", you are already 10-42.", 3500);
                 return;
             }
@@ -175,7 +180,7 @@ namespace PatrolBackup
             ApplyCopStatus(false);
             if (units.Count > 0) DismissAllInternal();
 
-            PlayRadioAudio();
+            PlayRadioAudio("clock_out");
             PushDispatch("Dispatch: " + Callsign + ", 10-42. Off duty.", 4500);
         }
 
@@ -404,7 +409,7 @@ namespace PatrolBackup
             });
 
             OfficerStatus = code3 ? "Priority Response" : "In Service";
-            PlayRadioAudio();
+            PlayRadioAudio(code3 ? "code3" : "code2");
             PushDispatch(code3
                 ? "Dispatch: Code 3 backup en route to your location."
                 : "Dispatch: Code 2 backup en route to your location.", 4000);
@@ -622,7 +627,7 @@ namespace PatrolBackup
             return false;
         }
 
-        // ---------- Dispatch HUD (bottom-left CAD box like reference) ----------
+        // ---------- Dispatch HUD ----------
 
         void PushDispatch(string msg, int durationMs)
         {
@@ -685,7 +690,7 @@ namespace PatrolBackup
 
         // ---------- audio ----------
 
-        void PlayRadioAudio()
+        void PlayRadioAudio(string voiceClip)
         {
             try
             {
@@ -701,6 +706,67 @@ namespace PatrolBackup
                     Say("Audio fallback: " + ex.Message);
                 }
             }
+
+            if (!string.IsNullOrEmpty(voiceClip))
+            {
+                PlayDispatchVoice(voiceClip);
+            }
+        }
+
+        void PlayDispatchVoice(string clipName)
+        {
+            try
+            {
+                string[] dirs = new[]
+                {
+                    Path.Combine(AppContext.BaseDirectory, "scripts", "DispatchAudio"),
+                    Path.Combine(AppContext.BaseDirectory, "DispatchAudio"),
+                    Path.Combine(AppContext.BaseDirectory, "scripts"),
+                    AppContext.BaseDirectory
+                };
+
+                string[] exts = { ".wav", ".mp3", ".m4a", ".m4r", ".ogg" };
+                string found = null;
+
+                foreach (string dir in dirs)
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    foreach (string ext in exts)
+                    {
+                        string candidate = Path.Combine(dir, clipName + ext);
+                        if (File.Exists(candidate))
+                        {
+                            found = candidate;
+                            break;
+                        }
+                    }
+                    if (found != null) break;
+                }
+
+                if (found == null) return;
+
+                mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero);
+                string cmd = "open \"" + found + "\" alias patrol_dispatch";
+                int err = mciSendString(cmd, null, 0, IntPtr.Zero);
+
+                if (err != 0 && found.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+                {
+                    cmd = "open \"" + found + "\" type mpegvideo alias patrol_dispatch";
+                    err = mciSendString(cmd, null, 0, IntPtr.Zero);
+                }
+
+                if (err == 0)
+                {
+                    mciSendString("play patrol_dispatch", null, 0, IntPtr.Zero);
+                }
+            }
+            catch { }
+        }
+
+        void StopAudio()
+        {
+            try { mciSendString("close patrol_dispatch", null, 0, IntPtr.Zero); }
+            catch { }
         }
 
         // ---------- helpers ----------
@@ -728,6 +794,7 @@ namespace PatrolBackup
 
         void OnAborted(object sender, EventArgs e)
         {
+            StopAudio();
             foreach (Unit u in units)
             {
                 if (u.Officer != null && u.Officer.Exists()) u.Officer.Delete();
