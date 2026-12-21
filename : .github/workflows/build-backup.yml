@@ -1,0 +1,33 @@
+name: Build PatrolBackup
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile PatrolBackup
+        run: |
+          cat << 'EOF' > PatrolBackup.csproj
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <AssemblyName>PatrolBackup</AssemblyName>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+              <EnableWindowsTargeting>true</EnableWindowsTargeting>
+              <UseWindowsForms>true</UseWindowsForms>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="BackupScript.cs" />
+              <Reference Include="ScriptHookVDotNet3"><HintPath>ScriptHookVDotNet3.dll</HintPath></Reference>
+              <Reference Include="LemonUI.SHVDN3"><HintPath>LemonUI.SHVDN3.dll</HintPath></Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet build PatrolBackup.csproj -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PatrolBackup
+          path: bin/Release/net8.0-windows/PatrolBackup.dll
