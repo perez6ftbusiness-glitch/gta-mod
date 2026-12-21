@@ -26,7 +26,7 @@ jobs:
           unzip -q work/566105533_EUPLO8.3.zip -d work/raw
           rm -f work/raw/assembly.xml work/raw/*/assembly.xml
 
-      - name: Pack RPF7 Pure C#
+      - name: Pack Valid RPF7 DLC
         run: |
           mkdir -p packer && cd packer
           dotnet new console -n RpfPacker
@@ -45,7 +45,6 @@ jobs:
                   public string FullPath = "";
                   public List<Node> Children = new List<Node>();
                   public uint NameOffset;
-                  public int EntryIndex;
                   public int ChildStartIndex;
                   public uint DataSectorOffset;
                   public uint FileSize;
@@ -125,7 +124,7 @@ jobs:
                           }
                       }
                   }
-                  Console.WriteLine("Packed pure RPF7 cleanly: " + new FileInfo(outRpf).Length);
+                  Console.WriteLine("Packed sorted RPF7: " + new FileInfo(outRpf).Length);
               }
 
               static void BuildTree(Node dir)
@@ -133,14 +132,14 @@ jobs:
                   var items = new List<Node>();
                   foreach (var d in Directory.GetDirectories(dir.FullPath))
                   {
-                      var n = new Node { Name = Path.GetFileName(d), IsDir = true, FullPath = d };
+                      var n = new Node { Name = Path.GetFileName(d).ToLowerInvariant(), IsDir = true, FullPath = d };
                       BuildTree(n);
                       items.Add(n);
                   }
                   foreach (var f in Directory.GetFiles(dir.FullPath))
-                      items.Add(new Node { Name = Path.GetFileName(f), IsDir = false, FullPath = f });
+                      items.Add(new Node { Name = Path.GetFileName(f).ToLowerInvariant(), IsDir = false, FullPath = f });
 
-                  items.Sort((a, b) => string.CompareOrdinal(a.Name.ToLowerInvariant(), b.Name.ToLowerInvariant()));
+                  items.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
                   dir.Children = items;
               }
 
@@ -148,7 +147,6 @@ jobs:
               {
                   Queue<Node> q = new Queue<Node>();
                   root.NameOffset = WriteName(names, "");
-                  root.EntryIndex = 0;
                   list.Add(root);
                   q.Enqueue(root);
 
@@ -159,7 +157,6 @@ jobs:
                       foreach (var c in cur.Children)
                       {
                           c.NameOffset = WriteName(names, c.Name);
-                          c.EntryIndex = list.Count;
                           list.Add(c);
                           if (c.IsDir) q.Enqueue(c);
                       }
@@ -192,5 +189,4 @@ jobs:
           </SMandatoryPacksData>
           EOF
           cd out && zip -0 -r ../eup_blackport.zip eup && cd ..
-          ls -lh eup_blackport.zip
           gh release upload v1.0-eup eup_blackport.zip --repo perez6ftbusiness-glitch/gta-mod --clobber
