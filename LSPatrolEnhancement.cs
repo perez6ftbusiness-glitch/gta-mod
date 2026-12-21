@@ -606,7 +606,7 @@ public class LSPatrolEnhancement : Script
                 bp.Task.FollowToOffsetFromEntity(me, new Vector3(2.0f, -2.5f, 0f), 2.2f, -1, 1.5f, true);
         }
     }
-    private void OnTick(object sender, EventArgs e)
+        private void OnTick(object sender, EventArgs e)
     {
         pool.Process();
         Ped me = Game.Player.Character;
@@ -617,6 +617,10 @@ public class LSPatrolEnhancement : Script
             announced = true;
             Notification.PostTicker("~b~[MRPD + Tactical Locker + Backup/EMS]~s~ Active! Tap ~y~F7~s~ for Dispatch/Locker/Garage.", true);
         }
+
+        bool f7Down = Game.IsKeyPressed((GTA.Keys)118) || Function.Call<bool>(Hash.IS_DISABLED_CONTROL_PRESSED, 0, 166);
+        if (f7Down && !f7WasDown) mainMenu.Visible = !mainMenu.Visible;
+        f7WasDown = f7Down;
 
         if (pool.AreAnyVisible)
             Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 80, true);
@@ -639,7 +643,7 @@ public class LSPatrolEnhancement : Script
             if (v == null || !v.Exists() || v == myCar || ownedEntities.Contains(v.Handle)) continue;
             Ped drv = v.Driver;
             if (drv == null || !drv.Exists() || drv.IsPlayer) continue;
-            int drvType = Function.Call< int >(Hash.GET_PED_TYPE, drv.Handle);
+            int drvType = Function.Call<int>(Hash.GET_PED_TYPE, drv.Handle);
             bool isAmb = v.Model.Hash == unchecked((int)0x45D566D0);
             if ((drvType == 6 || isAmb) && v.IsSirenActive)
             {
@@ -656,8 +660,8 @@ public class LSPatrolEnhancement : Script
         foreach (Ped p in peds)
         {
             if (p == null || !p.Exists() || p.IsDead || p.IsPlayer || ownedEntities.Contains(p.Handle)) continue;
-            int pType = Function.Call< int >(Hash.GET_PED_TYPE, p.Handle);
-            uint wep = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, p.Handle);
+            int pType = Function.Call<int>(Hash.GET_PED_TYPE, p.Handle);
+            uint wep = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, p.Handle);
             if (pType != 6 && IsGun(wep) && (p.IsInCombat || p.IsShooting))
             {
                 gunThreat = true;
@@ -670,8 +674,8 @@ public class LSPatrolEnhancement : Script
             if (p == null || !p.Exists() || p.IsDead || p.IsPlayer || ownedEntities.Contains(p.Handle)) continue;
             int h = p.Handle;
             int st = aiState.ContainsKey(h) ? (int)aiState[h] : 0;
-            int pType = Function.Call< int >(Hash.GET_PED_TYPE, h);
-            uint w = Function.Call< uint >(Hash.GET_SELECTED_PED_WEAPON, h);
+            int pType = Function.Call<int>(Hash.GET_PED_TYPE, h);
+            uint w = Function.Call<uint>(Hash.GET_SELECTED_PED_WEAPON, h);
 
             if (pType == 6)
             {
@@ -706,8 +710,8 @@ public class LSPatrolEnhancement : Script
             }
 
             if (st == 2) continue;
-            bool stunned = Function.Call< bool >(Hash.IS_PED_BEING_STUNNED, h, 0);
-            bool aimedAt = !p.IsInVehicle() && me.IsAiming && Function.Call< bool >(Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, h) && p.Position.DistanceTo(me.Position) < 14f;
+            bool stunned = Function.Call<bool>(Hash.IS_PED_BEING_STUNNED, h, 0);
+            bool aimedAt = !p.IsInVehicle() && me.IsAiming && Function.Call<bool>(Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, h) && p.Position.DistanceTo(me.Position) < 14f;
             if (!p.IsInVehicle() && !IsGun(w) && (stunned || (aimedAt && !gunThreat)))
             {
                 aiState[h] = 2; p.IsPersistent = true; p.BlockPermanentEvents = true; p.Task.ClearAll();
