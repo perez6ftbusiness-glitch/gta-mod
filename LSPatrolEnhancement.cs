@@ -10,14 +10,22 @@ using LemonUI.Menus;
 
 public class LSPatrolEnhancement : Script
 {
+    [StructLayout(LayoutKind.Sequential)]
+    struct INPUT { public uint type; public KEYBDINPUT ki; public long pad; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
     [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    private static extern short GetAsyncKeyState(int vKey);
 
     private ObjectPool pool = new ObjectPool();
     private NativeMenu padMenu = new NativeMenu("LSPATROL REMOTE", "TOUCH KEYPAD FOR LSPATROL");
     private Hashtable aiState = new Hashtable();
     private int nextScan = 0;
-    private bool announced = false;
+    private bool announced = false, f9WasDown = false;
 
     private readonly int[] copDoors = {
         631614199, -1320876379, 185711165, -2023754432,
@@ -32,9 +40,20 @@ public class LSPatrolEnhancement : Script
 
     private void TapKey(byte vk)
     {
-        keybd_event(vk, 0, 0, UIntPtr.Zero);
-        Script.Wait(35);
-        keybd_event(vk, 0, 2, UIntPtr.Zero);
+        try
+        {
+            INPUT[] inp = new INPUT[2];
+            inp[0].type = 1;
+            inp[0].ki.wVk = vk;
+            inp[1].type = 1;
+            inp[1].ki.wVk = vk;
+            inp[1].ki.dwFlags = 2;
+            SendInput(2, inp, Marshal.SizeOf(typeof(INPUT)));
+        }
+        catch (Exception ex)
+        {
+            Notification.PostTicker("~r~[Key Error]~s~ " + ex.Message, true);
+        }
     }
 
     private void AddKeyBtn(string label, string desc, byte vk)
@@ -76,14 +95,16 @@ public class LSPatrolEnhancement : Script
         {
             announced = true;
             Function.Call(Hash.REQUEST_IPL, "v_int_40");
-            Notification.PostTicker("~b~[LSPatrol Remote + AI]~s~ Active! Press ~y~Interaction (M)~s~ for Touch Keypad.", true);
+            Notification.PostTicker("~b~[LSPatrol Remote + AI]~s~ Active! Press ~y~F9~s~ for Touch Keypad.", true);
         }
 
-        if (Function.Call< bool >(Hash.IS_CONTROL_JUST_PRESSED, 0, 244))
+        bool f9Down = (GetAsyncKeyState(0x78) & 0x8000) != 0;
+        if (f9Down && !f9WasDown)
             padMenu.Visible = !padMenu.Visible;
+        f9WasDown = f9Down;
 
         if (pool.AreAnyVisible)
-            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 244, true);
+            Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, 80, true);
 
         if (Math.Sign(nextScan - Game.GameTime) == 1) return;
         nextScan = Game.GameTime + 450;
