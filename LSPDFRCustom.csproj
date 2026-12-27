@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdl">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LSPDFRCustom</AssemblyName>
+    <RootNamespace>LSPDFRCustom</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="ScriptHookVDotNet3">
+      <HintPath>ScriptHookVDotNet3.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
