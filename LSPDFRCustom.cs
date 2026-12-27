@@ -181,13 +181,13 @@ namespace LSPDFRCustom
         public void ToggleDuty()
         {
             OnDuty = !OnDuty;
-            Screen.ShowNotification($"~b~LSPDFR Custom: ~s~{(OnDuty ? "On Duty" : "Off Duty")}");
+            Game.DisplayNotification($"~b~LSPDFR Custom: ~s~{(OnDuty ? "On Duty" : "Off Duty")}");
         }
 
         public void SetDuty(bool on)
         {
             OnDuty = on;
-            Screen.ShowNotification($"~b~LSPDFR Custom: ~s~{(OnDuty ? "On Duty" : "Off Duty")}");
+            Game.DisplayNotification($"~b~LSPDFR Custom: ~s~{(OnDuty ? "On Duty" : "Off Duty")}");
         }
 
         public void Tick() { }
@@ -203,7 +203,7 @@ namespace LSPDFRCustom
 
         public void StartStop()
         {
-            if (!mod.Duty.OnDuty) { Screen.ShowNotification("~r~Go on duty first."); return; }
+            if (!mod.Duty.OnDuty) { Game.DisplayNotification("~r~Go on duty first."); return; }
 
             Vehicle nearest = null;
             foreach (var v in World.GetNearbyVehicles(Game.Player.Character.Position, 25f))
@@ -217,7 +217,7 @@ namespace LSPDFRCustom
                 }
             }
 
-            if (nearest == null) { Screen.ShowNotification("~r~No vehicle ahead."); return; }
+            if (nearest == null) { Game.DisplayNotification("~r~No vehicle ahead."); return; }
 
             targetVehicle = nearest;
             Ped driver = nearest.Driver;
@@ -227,7 +227,7 @@ namespace LSPDFRCustom
             Vector3 parkPos = nearest.Position + nearest.RightVector * 5f;
             Function.Call(Hash.TASK_VEHICLE_PARK, driver, nearest, parkPos.X, parkPos.Y, parkPos.Z, 0, 1.0f, 1, true);
 
-            Screen.ShowNotification("~b~Traffic stop initiated.");
+            Game.DisplayNotification("~b~Traffic stop initiated.");
 
             var page = new MenuPage("Traffic Stop");
             page.Add("Check Plate", () => CheckPlate());
@@ -243,20 +243,20 @@ namespace LSPDFRCustom
         public void CheckPlate()
         {
             if (targetVehicle == null || !targetVehicle.Exists()) return;
-            Screen.ShowNotification($"~b~Plate: ~s~{targetVehicle.NumberPlate} ~b~Status: ~g~Clean");
+            Game.DisplayNotification($"~b~Plate: ~s~{targetVehicle.NumberPlate} ~b~Status: ~g~Clean");
         }
 
         private void AddReport(string type)
         {
             if (targetVehicle == null) return;
             mod.Reports.AddReport(type, targetVehicle.NumberPlate, "N/A");
-            Screen.ShowNotification($"~g~{type} recorded.");
+            Game.DisplayNotification($"~g~{type} recorded.");
         }
 
         private void SearchVehicle()
         {
             if (targetVehicle == null) return;
-            Screen.ShowNotification("~b~Vehicle searched.");
+            Game.DisplayNotification("~b~Vehicle searched.");
         }
     }
 
@@ -285,18 +285,18 @@ namespace LSPDFRCustom
             Vector3 pos = Game.Player.Character.Position + Game.Player.Character.ForwardVector * 12f;
             Model vModel = new Model(vehicleModel);
             vModel.Request(1000);
-            if (!vModel.IsLoaded) { Screen.ShowNotification("~r~Failed to load vehicle model."); return; }
+            if (!vModel.IsLoaded) { Game.DisplayNotification("~r~Failed to load vehicle model."); return; }
             Vehicle v = World.CreateVehicle(vModel, pos);
             vModel.MarkAsNoLongerNeeded();
             if (v == null) return;
 
             Model pModel = new Model(pedModel);
             pModel.Request(1000);
-            if (!pModel.IsLoaded) { Screen.ShowNotification("~r~Failed to load ped model."); return; }
+            if (!pModel.IsLoaded) { Game.DisplayNotification("~r~Failed to load ped model."); return; }
             Ped cop = v.CreatePedOnSeat(VehicleSeat.Driver, pModel);
             pModel.MarkAsNoLongerNeeded();
             if (cop != null) cop.Task.Wait(5000);
-            Screen.ShowNotification($"~b~{vehicleModel} backup dispatched.");
+            Game.DisplayNotification($"~b~{vehicleModel} backup dispatched.");
         }
 
         private void SpawnHelicopter()
@@ -304,11 +304,11 @@ namespace LSPDFRCustom
             Vector3 pos = Game.Player.Character.Position + new Vector3(0, 0, 80f);
             Model model = new Model("polmav");
             model.Request(1000);
-            if (!model.IsLoaded) { Screen.ShowNotification("~r~Failed to load helicopter model."); return; }
+            if (!model.IsLoaded) { Game.DisplayNotification("~r~Failed to load helicopter model."); return; }
             Vehicle heli = World.CreateVehicle(model, pos);
             model.MarkAsNoLongerNeeded();
             if (heli != null) heli.PlaceOnGround();
-            Screen.ShowNotification("~b~Air support dispatched.");
+            Game.DisplayNotification("~b~Air support dispatched.");
         }
     }
 
@@ -365,7 +365,7 @@ namespace LSPDFRCustom
             if (partner == null) return;
             partner.RelationshipGroup = Game.Player.Character.RelationshipGroup;
             partner.Task.FollowToOffsetFromEntity(Game.Player.Character, new Vector3(0, -1.5f, 0), 1.0f, -1);
-            Screen.ShowNotification("~b~Partner spawned.");
+            Game.DisplayNotification("~b~Partner spawned.");
         }
 
         public void Tick()
@@ -392,11 +392,11 @@ namespace LSPDFRCustom
             Vector3 pos = Game.Player.Character.Position + Game.Player.Character.ForwardVector * 5f;
             Model model = new Model("prop_roadcone02a");
             model.Request(1000);
-            if (!model.IsLoaded) { Screen.ShowNotification("~r~Spike strip model not found."); return; }
+            if (!model.IsLoaded) { Game.DisplayNotification("~r~Spike strip model not found."); return; }
             Prop prop = World.CreateProp(model, pos, false, true);
             model.MarkAsNoLongerNeeded();
             if (prop != null) spikes.Add(prop);
-            Screen.ShowNotification("~b~Spike strip placed.");
+            Game.DisplayNotification("~b~Spike strip placed.");
         }
 
         public void Tick()
@@ -431,8 +431,8 @@ namespace LSPDFRCustom
                     if (p == Game.Player.Character) continue;
                     target = p; break;
                 }
-                if (target == null) { Screen.ShowNotification("~r~No ped found."); return; }
-                Screen.ShowNotification($"~b~Name: ~s~{target.Name} ~b~Wanted: ~g~No");
+                if (target == null) { Game.DisplayNotification("~r~No ped found."); return; }
+                Game.DisplayNotification($"~b~Name: ~s~{target.Name} ~b~Wanted: ~g~No");
             });
             mod.Menu.AddPage(page);
         }
@@ -443,8 +443,8 @@ namespace LSPDFRCustom
             page.Add("Scan nearest vehicle", () =>
             {
                 Vehicle target = World.GetNearestVehicle(Game.Player.Character.Position, 20f);
-                if (target == null) { Screen.ShowNotification("~r~No vehicle found."); return; }
-                Screen.ShowNotification($"~b~Plate: ~s~{target.NumberPlate} ~b~Status: ~g~Clean");
+                if (target == null) { Game.DisplayNotification("~r~No vehicle found."); return; }
+                Game.DisplayNotification($"~b~Plate: ~s~{target.NumberPlate} ~b~Status: ~g~Clean");
             });
             mod.Menu.AddPage(page);
         }
@@ -474,7 +474,7 @@ namespace LSPDFRCustom
             b.Color = BlipColor.Red;
             b.Name = "10-10: Bank Robbery";
             b.IsShortRange = false;
-            Screen.ShowNotification("~r~10-10: Bank robbery reported.");
+            Game.DisplayNotification("~r~10-10: Bank robbery reported.");
         }
     }
 
