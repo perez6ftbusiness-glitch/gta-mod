@@ -1,0 +1,15 @@
+name: Build LSPDFR Custom
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-dotnet@v3
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build LSPDFRCustom.csproj -c Release
+      - uses: actions/upload-artifact@v3
+        with:
+          name: LSPDFRCustom
+          path: bin/Release/net48/LSPDFRCustom.dll
