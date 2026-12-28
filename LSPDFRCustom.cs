@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
-using Screen = GTA.UI.Screen;
 
 namespace LSPDFRCustom
 {
@@ -104,8 +103,8 @@ namespace LSPDFRCustom
         public void Draw()
         {
             if (!Visible) return;
-            float sw = Screen.Resolution.Width;
-            float sh = Screen.Resolution.Height;
+            float sw = Game.ScreenResolution.X;
+            float sh = Game.ScreenResolution.Y;
 
             GraphicsHelper.DrawRect(0, 0, sw, sh, Color.FromArgb(200, 15, 15, 20));
             float sidebarW = sw * 0.22f;
@@ -170,14 +169,17 @@ namespace LSPDFRCustom
         {
             Notification.Show(message);
         }
+
+        public static string GetPlate(Vehicle v)
+        {
+            return Function.Call<string>(Hash.GET_VEHICLE_NUMBER_PLATE_TEXT, v);
+        }
     }
 
     // ---------- DUTY MANAGER ----------
     public class DutyManager
     {
-        private Main mod;
         public bool OnDuty { get; private set; }
-        public DutyManager(Main mod) { this.mod = mod; }
 
         public void ToggleDuty()
         {
@@ -244,13 +246,14 @@ namespace LSPDFRCustom
         public void CheckPlate()
         {
             if (targetVehicle == null || !targetVehicle.Exists()) return;
-            GraphicsHelper.Notify($"~b~Plate: ~s~{targetVehicle.NumberPlate} ~b~Status: ~g~Clean");
+            string plate = GraphicsHelper.GetPlate(targetVehicle);
+            GraphicsHelper.Notify($"~b~Plate: ~s~{plate} ~b~Status: ~g~Clean");
         }
 
         private void AddReport(string type)
         {
             if (targetVehicle == null) return;
-            mod.Reports.AddReport(type, targetVehicle.NumberPlate, "N/A");
+            mod.Reports.AddReport(type, GraphicsHelper.GetPlate(targetVehicle), "N/A");
             GraphicsHelper.Notify($"~g~{type} recorded.");
         }
 
@@ -433,7 +436,7 @@ namespace LSPDFRCustom
                     target = p; break;
                 }
                 if (target == null) { GraphicsHelper.Notify("~r~No ped found."); return; }
-                GraphicsHelper.Notify($"~b~Name: ~s~{target.Name} ~b~Wanted: ~g~No");
+                GraphicsHelper.Notify($"~b~Ped found: ~s~{target.Model.Name} ~b~Wanted: ~g~No");
             });
             mod.Menu.AddPage(page);
         }
@@ -443,9 +446,14 @@ namespace LSPDFRCustom
             var page = new MenuPage("Vehicle Lookup");
             page.Add("Scan nearest vehicle", () =>
             {
-                Vehicle target = World.GetNearestVehicle(Game.Player.Character.Position, 20f);
+                Vehicle target = null;
+                foreach (var v in World.GetNearbyVehicles(Game.Player.Character.Position, 20f))
+                {
+                    target = v;
+                    break;
+                }
                 if (target == null) { GraphicsHelper.Notify("~r~No vehicle found."); return; }
-                GraphicsHelper.Notify($"~b~Plate: ~s~{target.NumberPlate} ~b~Status: ~g~Clean");
+                GraphicsHelper.Notify($"~b~Plate: ~s~{GraphicsHelper.GetPlate(target)} ~b~Status: ~g~Clean");
             });
             mod.Menu.AddPage(page);
         }
@@ -497,7 +505,7 @@ namespace LSPDFRCustom
         {
             Instance = this;
             Menu = new MenuSystem();
-            Duty = new DutyManager(this);
+            Duty = new DutyManager();
             TrafficStop = new TrafficStop(this);
             Backup = new BackupSpawner(this);
             Reports = new Reports();
