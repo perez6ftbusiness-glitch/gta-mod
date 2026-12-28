@@ -10,7 +10,6 @@ using System.Windows.Forms;
 
 namespace LSPDFRCustom
 {
-    // ---------- MENU SYSTEM ----------
     public class MenuItem
     {
         public string Label;
@@ -103,8 +102,8 @@ namespace LSPDFRCustom
         public void Draw()
         {
             if (!Visible) return;
-            float sw = Game.ScreenResolution.X;
-            float sh = Game.ScreenResolution.Y;
+            float sw = Screen.Resolution.Width;
+            float sh = Screen.Resolution.Height;
 
             GraphicsHelper.DrawRect(0, 0, sw, sh, Color.FromArgb(200, 15, 15, 20));
             float sidebarW = sw * 0.22f;
@@ -176,7 +175,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- DUTY MANAGER ----------
     public class DutyManager
     {
         public bool OnDuty { get; private set; }
@@ -196,7 +194,6 @@ namespace LSPDFRCustom
         public void Tick() { }
     }
 
-    // ---------- TRAFFIC STOP ----------
     public class TrafficStop
     {
         private Main mod;
@@ -264,7 +261,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- BACKUP SPAWNER ----------
     public class BackupSpawner
     {
         private Main mod;
@@ -316,7 +312,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- REPORTS ----------
     public class Reports
     {
         private string filePath;
@@ -349,7 +344,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- PARTNER PED ----------
     public class Partner
     {
         private Main mod;
@@ -384,7 +378,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- TRAFFIC CONTROL ----------
     public class TrafficControl
     {
         private Main mod;
@@ -418,7 +411,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- ALPR ----------
     public class ALPR
     {
         private Main mod;
@@ -436,7 +428,7 @@ namespace LSPDFRCustom
                     target = p; break;
                 }
                 if (target == null) { GraphicsHelper.Notify("~r~No ped found."); return; }
-                GraphicsHelper.Notify($"~b~Ped found: ~s~{target.Model.Name} ~b~Wanted: ~g~No");
+                GraphicsHelper.Notify($"~b~Ped found: ~s~{target.Handle} ~b~Wanted: ~g~No");
             });
             mod.Menu.AddPage(page);
         }
@@ -459,7 +451,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- CALLOUT SYSTEM ----------
     public class CalloutSystem
     {
         private Main mod;
@@ -487,7 +478,6 @@ namespace LSPDFRCustom
         }
     }
 
-    // ---------- MAIN SCRIPT CLASS ----------
     public class Main : Script
     {
         public static Main Instance;
